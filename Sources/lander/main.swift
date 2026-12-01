@@ -171,13 +171,21 @@ let responder = CallbackResponder<BasicRequestContext> { request, context in
 
 // Jellyfin's local network discovery: apps ask on UDP 7359 and Lander says where it is.
 let discoverySetting = (option("--discovery-port") ?? environment["LANDER_DISCOVERY_PORT"] ?? String(Discovery.defaultPort)).lowercased()
-if !arguments.contains("--no-discovery"), !["off", "0", "false", "no"].contains(discoverySetting),
+if Discovery.isLoopback(host) {
+    // Listening on this machine only: nothing at home could connect, so nothing is announced.
+    log.info("Jellyfin discovery is off: Lander only listens on \(host)")
+} else if !arguments.contains("--no-discovery"), !["off", "0", "false", "no"].contains(discoverySetting),
    let discoveryPort = Int(discoverySetting) {
     let serverId = lander.serverId
     let publicURL = config.publicURL
+    let limiter = DiscoveryLimiter()
     let answer: @Sendable (String, String) -> String? = { text, sender in
-        Discovery.answer(to: text, from: sender, publicURL: publicURL, port: port, serverId: serverId, serverName: lander.serverName)
+        // Only home-network senders, a few times each: anything else is dropped without a word.
+        guard Discovery.isQuestion(text), Discovery.mayAnswer(sender), limiter.allow(sender) else { return nil }
+        return Discovery.answer(to: text, from: sender, publicURL: publicURL, port: port, serverId: serverId, serverName: lander.serverName)
     }
+    // Every address when Lander listens on every address; else only the one it listens on.
+    let everywhere = ["0.0.0.0", "::", "[::]", ""].contains(host)
     do {
         _ = try await DatagramBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .channelOption(.socketOption(.so_reuseaddr), value: 1)
@@ -186,7 +194,7 @@ if !arguments.contains("--no-discovery"), !["off", "0", "false", "no"].contains(
                     try channel.pipeline.syncOperations.addHandler(DiscoveryHandler(answer: answer, log: log))
                 }
             }
-            .bind(host: host.contains(":") ? "::" : "0.0.0.0", port: discoveryPort)
+            .bind(host: everywhere ? (host.contains(":") ? "::" : "0.0.0.0") : host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")), port: discoveryPort)
             .get()
         log.info("answering Jellyfin discovery on UDP \(discoveryPort)")
     } catch {

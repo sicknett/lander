@@ -287,7 +287,7 @@ Status: Downloaded newer image for ghcr.io/sicknett/lander:latest
     <tr><td><code>--name lander</code></td><td>Call the container "lander", so later commands can find it.</td></tr>
     <tr><td><code>--restart unless-stopped</code></td><td>Start Lander again after a restart, unless you stopped it yourself.</td></tr>
     <tr><td><code>-p 8096:8096</code></td><td>Open door number 8096 on your computer and lead it to Lander.</td></tr>
-    <tr><td><code>-p 7359:7359/udp</code></td><td>Lets apps ask "is there a server here?" so they can find Lander by themselves. If yours doesn't, type the address instead (Part 5).</td></tr>
+    <tr><td><code>-p 7359:7359/udp</code></td><td>Lets apps at home ask "is there a server here?" so they can find Lander by themselves. If yours doesn't, type the address instead (Part 5). Don't open this port (or 8096) on your router.</td></tr>
     <tr><td><code>-v lander-data:/data</code></td><td>Keep Lander's settings in the storage drawer called lander-data.</td></tr>
     <tr><td><code>ghcr.io/sicknett/lander:latest</code></td><td>Which program to download: the newest Lander.</td></tr>
   </table>
@@ -464,7 +464,7 @@ Ethernet adapter vEthernet (WSL):
   <div class="tip"><b>Keep the address from changing.</b>
   Your router hands out these addresses and may give the computer a new one some day. Most routers let you "reserve" an address for a device (often called <strong>DHCP reservation</strong>). It's worth doing once, so your TV never loses Lander.</div>
   <div class="tip"><b>Keep Lander at home.</b>
-  This guide sets Lander up for your home network only. Don't open port 8096 on your router: that would put Lander on the internet for anyone to find.</div>
+  This guide sets Lander up for your home network only. Don't open port 8096 or 7359 on your router: that would put Lander on the internet for anyone to find.</div>
 </section>
 
 <!-- ============================ 6 ============================ -->

@@ -80,7 +80,7 @@ docker run -d --name lander --restart unless-stopped \
   ghcr.io/sicknett/lander:latest
 ```
 
-Port 7359/udp answers Jellyfin's local network discovery, so apps can find Lander without an address. Apps usually ask with a broadcast, which Docker's bridge network does not pass on: on Linux or a NAS, run with `--network host` (instead of the `-p` options) for discovery to reach Lander, and inside Docker set `LANDER_PUBLIC_URL` so Lander can tell apps an address they can reach.
+Port 7359/udp answers Jellyfin's local network discovery, so apps can find Lander without an address. It is for your home network only: never forward 7359 (or 8096) on your router. Lander only answers home-network addresses, a few times per minute each, and turns discovery off when it listens on 127.0.0.1. Apps usually ask with a broadcast, which Docker's bridge network does not pass on: on Linux or a NAS, run with `--network host` (instead of the `-p` options) for discovery to reach Lander, and inside Docker set `LANDER_PUBLIC_URL` so Lander can tell apps an address they can reach.
 
 ### Docker Compose
 

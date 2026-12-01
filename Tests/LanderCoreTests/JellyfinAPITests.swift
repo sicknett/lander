@@ -308,3 +308,31 @@ final class LookupBudgetTests: XCTestCase {
         XCTAssertEqual(missing, .some(nil), "a quick no is a no, not a timeout")
     }
 }
+
+final class StubTests: XCTestCase {
+    func testIdOnlyTitlesAreNeverSavedAndGoWhenNobodyKnowsThem() async throws {
+        let folder = NSTemporaryDirectory() + "lander-stub-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: folder) }
+        var config = LanderConfig(dataDirectory: folder, port: 8096)
+        config.refreshInBackground = false
+        let lander = try Lander(config: config, log: LanderLog(level: .error))
+        // No time at all for the addons: an IMDb id is answered from the id alone at once.
+        await lander.catalog.setLookupBudget(0)
+        let ref = try XCTUnwrap(Catalog.ProviderRef("imdb.tt0000001"))
+        let answered = await lander.catalog.lookup([ref], kinds: [.movie])
+        for t in answered {
+            XCTAssertEqual(t.kind, .movie)
+            XCTAssertNil(lander.store.title(id: t.id), "a stand-in is never written to the catalogue")
+        }
+        // With no addon to describe it, the read finds nothing: the stand-in goes.
+        for _ in 0..<50 where await lander.catalog.stubCount() > 0 { try await Task.sleep(nanoseconds: 20_000_000) }
+        let left = await lander.catalog.stubCount()
+        XCTAssertEqual(left, 0)
+        let again = await lander.catalog.title(StableID.make(Title.movieKey("tt0000001")))
+        XCTAssertNil(again)
+        XCTAssertTrue(lander.store.titles().isEmpty)
+        // Asked for both kinds, no stand-in is made at all (it would be a guess).
+        let both = await lander.catalog.lookup([try XCTUnwrap(Catalog.ProviderRef("imdb.tt0000002"))], kinds: [.movie, .series])
+        XCTAssertTrue(both.isEmpty)
+    }
+}

@@ -14,7 +14,8 @@ services:
       # Jellyfin's discovery, so apps can find Lander by themselves. Apps usually ask with a
       # broadcast, which Docker's own network does not pass on: on a Linux computer or NAS,
       # replace this ports section with `network_mode: host` for apps to find Lander, or set
-      # LANDER_PUBLIC_URL below so Lander can give apps the right address.
+      # LANDER_PUBLIC_URL below so Lander can give apps the right address. Never forward 7359 on
+      # your router: it is for the home network only.
       - "7359:7359/udp"
       # Behind a reverse proxy (Caddy, nginx) on the same machine, answer on this machine only:
       # - "127.0.0.1:8096:8096"

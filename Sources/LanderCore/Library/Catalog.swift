@@ -219,6 +219,7 @@ public actor Catalog {
     public func title(_ id: String) -> Title? {
         let id = StableID.normalise(id)
         if let t = titles[id] { return t }
+        if let stub = stubs[id], Date().timeIntervalSince(stub.made) < Self.stubLife { return stub.title }
         for show in cacheOrder.reversed() { if let t = episodeCache[show]?[id] { return t } }
         // An episode: read it, and its show's other episodes with it (the next is often wanted).
         guard let t = store.title(id: id), t.kind == .episode, let show = t.seriesId else { return nil }
@@ -262,6 +263,8 @@ public actor Catalog {
     func put(_ list: [Title]) {
         var shows: [String: [String: Title]] = [:]
         for t in list {
+            // Confirmed: no longer a stand-in.
+            stubs[t.id] = nil
             if t.kind == .episode, let show = t.seriesId {
                 shows[show, default: episodeCache[show] ?? [:]][t.id] = t
             } else {
@@ -302,6 +305,10 @@ public actor Catalog {
     /// at once and a stale copy is refreshed in the background.
     public func ensureDetails(_ id: String) async {
         let id = StableID.normalise(id)
+        // A title answered from its id alone: its metadata read is under way; wait for it.
+        if titles[id] == nil, let stub = stubs[id] {
+            _ = await stub.task.value
+        }
         guard let t = titles[id], t.kind == .movie || t.kind == .series else { return }
         let fresh = t.detailed.map { Date().timeIntervalSince1970 - $0 < seriesFreshFor } ?? false
         if fresh { return }
@@ -579,13 +586,15 @@ public actor Catalog {
                     }
                     lookups[key] = task
                     let budget = lookupBudget
+                    // Only for the one kind asked: a stand-in of both kinds would be a guess.
+                    let mayStub = ref.provider == .imdb && kinds.count == 1
                     group.addTask {
                         if let answer = await Self.value(of: task, within: budget) { return answer.map { [(at, $0)] } ?? [] }
                         // The metadata addons are slow: an IMDb id is answered now with a title
                         // made from the id alone (sources are found by that id anyway), and its
                         // details fill in when the addons answer.
-                        guard ref.provider == .imdb else { return [] }
-                        return [(at, await self.stub(ref.value, kind))]
+                        guard mayStub, let id = await self.stub(ref.value, kind, task, lookupKey: key) else { return [] }
+                        return [(at, id)]
                     }
                 }
             }
@@ -593,7 +602,7 @@ public actor Catalog {
         }
         found.sort { $0.0 < $1.0 }
         var seen = Set<String>()
-        return found.map(\.1).filter { seen.insert($0).inserted }.compactMap { titles[$0] }
+        return found.map(\.1).filter { seen.insert($0).inserted }.compactMap { title($0) }
     }
 
     /// How long a lookup waits for the metadata addons before answering from the id alone. Apps
@@ -616,19 +625,48 @@ public actor Catalog {
         }
     }
 
-    /// A film or show known only by its IMDb id for now.
-    private func stub(_ imdb: String, _ kind: ItemKind) -> String {
+    /// Titles answered from an IMDb id alone while the addons are slow: kept in memory only, for
+    /// a short while and a few hundred at most, never written to the catalogue. The metadata read
+    /// either confirms one (and the real title is saved) or finds nothing (and it is dropped), so
+    /// lookups for made-up ids leave nothing behind.
+    private struct Stub {
+        var title: Title
+        var made: Date
+        var task: Task<String?, Never>
+    }
+
+    private var stubs: [String: Stub] = [:]
+    static let stubLife: TimeInterval = 600
+    static let mostStubs = 500
+
+    /// A film or show known only by its IMDb id for now; nil when too many are waiting already.
+    private func stub(_ imdb: String, _ kind: ItemKind, _ task: Task<String?, Never>, lookupKey: String) -> String? {
         let key = kind == .movie ? Title.movieKey(imdb) : Title.seriesKey(imdb)
         if let known = title(key: key) { return known.id }
+        // The read finished just now (with nothing, or the title is saved): no stand-in.
+        guard lookups[lookupKey] != nil else { return nil }
+        let now = Date()
+        if stubs.count >= Self.mostStubs { stubs = stubs.filter { now.timeIntervalSince($0.value.made) < Self.stubLife } }
+        guard stubs.count < Self.mostStubs else { return nil }
         var t = Title(key: key, kind: kind, contentId: imdb, name: imdb)
         t.imdb = imdb
-        put([t])
+        stubs[t.id] = Stub(title: t, made: now, task: task)
         log.info("\(imdb) answered from its id while its addons are slow")
         return t.id
     }
 
+    /// How many stand-ins are waiting (for tests).
+    func stubCount() -> Int { stubs.count }
+
     private func lookupDone(_ key: String, _ id: String?) {
         lookups[key] = nil
+        // Nobody could describe it: its stand-in goes.
+        if id == nil {
+            let parts = key.split(separator: ":", maxSplits: 2).map(String.init)
+            if parts.count == 3, parts[1] == "imdb" {
+                stubs[StableID.make(parts[0] == "movie" ? Title.movieKey(parts[2]) : Title.seriesKey(parts[2]))] = nil
+            }
+        }
         if id == nil { misses[key] = Date() } else { misses[key] = nil }
         if misses.count > 5000 { misses = misses.filter { Date().timeIntervalSince($0.value) < 600 } }
     }
@@ -639,7 +677,11 @@ public actor Catalog {
     }
 
     private func known(_ ref: ProviderRef, _ kind: ItemKind) -> Title? {
-        titles.values.first { t in
+        if ref.provider == .imdb {
+            let key = kind == .movie ? Title.movieKey(ref.value) : Title.seriesKey(ref.value)
+            if let t = title(key: key) { return t }
+        }
+        return titles.values.first { t in
             guard t.kind == kind else { return false }
             switch ref.provider {
             case .imdb: return t.imdb == ref.value || t.contentId == ref.value
