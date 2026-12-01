@@ -169,15 +169,15 @@ td:first-child { white-space: nowrap; }
 
   <h2>What you need</h2>
   <ul>
-    <li><strong>A computer that stays on</strong> while you watch: a Mac, a Windows PC, a Linux computer or a NAS (a network storage box). It must have an Intel or AMD processor, or be a Mac with an Apple chip.</li>
+    <li><strong>A computer that stays on</strong> while you watch: a Mac, a Windows PC, a Linux computer or a NAS (a network storage box). Intel, AMD and 64-bit ARM processors all work: any Mac, a Raspberry Pi 4 or 5, and most NAS boxes.</li>
     <li><strong>About 200 MB of memory</strong> for Lander itself. On a Mac or PC, Docker Desktop needs a couple of gigabytes more while it runs.</li>
     <li><strong>Docker</strong>, a free program. Part 2 shows how to install it.</li>
     <li><strong>Your TV or phone on the same home network</strong> (the same Wi-Fi or router) as the computer.</li>
     <li><strong>ROVE</strong>, or another app that can connect to a Jellyfin server.</li>
   </ul>
 
-  <div class="note"><b>Lander can't run on a Raspberry Pi or an ARM-based NAS yet.</b>
-  If you're not sure which kind of NAS you have, search for its model name and "CPU". Intel, AMD or "x86-64" will work.</div>
+  <div class="note"><b>Raspberry Pi and ARM NAS boxes need a 64-bit system.</b>
+  On a Raspberry Pi, use the 64-bit Raspberry Pi OS. On a NAS, search for its model name and "CPU": Intel, AMD, "x86-64", "ARMv8" or "ARM64" will work; older 32-bit ARM boxes won't.</div>
 
   <h2>Words you'll meet</h2>
   <table>
@@ -248,15 +248,13 @@ td:first-child { white-space: nowrap; }
   <p class="lede">One command downloads Lander and starts it. It keeps running in the background, and comes back by itself after a restart.</p>
 
   <h2><span class="tag">Mac</span>In Terminal</h2>
-  <p>Copy the whole box, all four lines, paste it into Terminal and press Return.</p>
+  <p>Copy the whole box, all three lines, paste it into Terminal and press Return.</p>
   <div class="cmd"><div class="label">Copy and paste</div><pre>docker run -d --name lander --restart unless-stopped \
-  --platform linux/amd64 \
   -p 8096:8096 -v lander-data:/data \
   ghcr.io/sicknett/lander:latest</pre></div>
   <figure>
     <div class="term"><div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
 <pre><span class="p">~ %</span> <span class="c">docker run -d --name lander --restart unless-stopped \
-&gt;   --platform linux/amd64 \
 &gt;   -p 8096:8096 -v lander-data:/data \
 &gt;   ghcr.io/sicknett/lander:latest</span>
 <span class="o">Unable to find image 'ghcr.io/sicknett/lander:latest' locally
@@ -288,7 +286,6 @@ Status: Downloaded newer image for ghcr.io/sicknett/lander:latest
     <tr><td><code>docker run -d</code></td><td>Start a container and keep it running in the background.</td></tr>
     <tr><td><code>--name lander</code></td><td>Call the container "lander", so later commands can find it.</td></tr>
     <tr><td><code>--restart unless-stopped</code></td><td>Start Lander again after a restart, unless you stopped it yourself.</td></tr>
-    <tr><td><code>--platform linux/amd64</code></td><td>Mac only. Runs the Intel version of Lander, which Docker Desktop handles on every Mac.</td></tr>
     <tr><td><code>-p 8096:8096</code></td><td>Open door number 8096 on your computer and lead it to Lander.</td></tr>
     <tr><td><code>-v lander-data:/data</code></td><td>Keep Lander's settings in the storage drawer called lander-data.</td></tr>
     <tr><td><code>ghcr.io/sicknett/lander:latest</code></td><td>Which program to download: the newest Lander.</td></tr>
@@ -306,7 +303,7 @@ Status: Downloaded newer image for ghcr.io/sicknett/lander:latest
   </figure>
 
   <h2><span class="tag">NAS</span>With Docker Compose</h2>
-  <p>On a NAS you usually paste a short settings file instead of a command. In your NAS's Docker app, look for <strong>Project</strong>, <strong>Stack</strong> or <strong>Compose</strong>, choose to create one, name it <strong>lander</strong>, and paste this:</p>
+  <p>On a NAS you usually paste a short settings file instead of a command. In your NAS's Docker app, look for <strong>Project</strong>, <strong>Stack</strong> or <strong>Compose</strong>, choose to create one, name it <strong>lander</strong>, and paste this. It works as it is: Lander keeps its settings in a storage drawer Docker looks after, and every device at home can reach it on port 8096.</p>
   <div class="cmd"><div class="label">Copy and paste (docker-compose.yml)</div><pre>services:
   lander:
     image: ghcr.io/sicknett/lander:latest
@@ -319,6 +316,7 @@ Status: Downloaded newer image for ghcr.io/sicknett/lander:latest
 
 volumes:
   lander-data:</pre></div>
+  <p class="small">Would you rather keep Lander's settings in a folder you can see on the NAS? Replace <code>- lander-data:/data</code> with your folder, for example <code>- /volume1/docker/lander:/data</code>. Lander makes the folder its own when it starts. If your NAS expects apps to run as a particular user, add two lines under <code>restart: unless-stopped</code>, lined up with it: <code>environment:</code>, and below it, indented two more spaces, <code>PUID: "1000"</code> (with your NAS user's number).</p>
   <p>Then start (or "deploy" or "build") the project. On a Linux computer you can do the same from a terminal: save the text above as <code>docker-compose.yml</code> in a new folder, open that folder in the terminal, and run:</p>
   <div class="cmd"><div class="label">Copy and paste</div><pre>docker compose up -d</pre></div>
   <div class="note"><b>Keep the spaces exactly as shown.</b>
@@ -353,7 +351,7 @@ volumes:
     <figcaption><b>Screenshot.</b> The top of the admin page on a fresh Lander. Further down are Sources, Server and Users.</figcaption>
   </figure>
   <div class="note"><b>About "Connect an app".</b>
-  This box shows the address you used to open the page. <code>localhost</code> only works on the computer itself. For your TV and phone you'll use the computer's home-network address from Part 5.</div>
+  This box shows the address to type in your apps. Inside Docker, Lander can't see your computer's home-network address, so it may show <code>http://&lt;your computer's address&gt;:8096</code> with a hint for finding it; Part 5 shows how. If you always use the same address (or a web address of your own), set it once with <code>-e LANDER_PUBLIC_URL=http://192.168.1.20:8096</code> in the start command and the box shows it.</div>
 
   <h2>Add an addon</h2>
   <p>Addons are links that end in <code>manifest.json</code>. Lander reads them to fill your libraries. To start, add Cinemeta, a free addon with popular films and shows and their details.</p>
@@ -408,7 +406,7 @@ volumes:
     <figcaption><b>Screenshot.</b> The Users section, about to add a second user.</figcaption>
   </figure>
   <div class="tip"><b>Make a spare admin.</b>
-  Add a second user with Admin ticked and keep its password somewhere safe. If you ever forget your own password, the spare admin can set a new one for you (see Part 8).</div>
+  Add a second user with Admin ticked and keep its password somewhere safe. If you ever forget your own password, the spare admin can set a new one for you. And if both are forgotten, one command on the computer sets a new one (see Part 8).</div>
 </section>
 
 <!-- ============================ 5 ============================ -->
@@ -555,12 +553,11 @@ docker cp lander:/data lander-backup
 docker start lander</pre></div>
 
   <h3>Put a backup back</h3>
-  <p>Use this on a working Lander, for example after reinstalling. It replaces Lander's current settings with the backup. Run the four lines one at a time, from the folder that holds <strong>lander-backup</strong>:</p>
+  <p>Use this on a working Lander, for example after reinstalling. It replaces Lander's current settings with the backup. Run the three lines one at a time, from the folder that holds <strong>lander-backup</strong>:</p>
   <div class="cmd"><div class="label">Copy and paste, one line at a time</div><pre class="tight">docker stop lander
 docker cp lander-backup/. lander:/data/
-docker run --rm -u 0 --entrypoint chown -v lander-data:/data ghcr.io/sicknett/lander -R 10001 /data
 docker start lander</pre></div>
-  <p class="small">The third line hands the copied files back to Lander so it can write to them. On a Mac it may print a note about "platform"; that's fine. If you back up again later, rename or move the old <strong>lander-backup</strong> folder first, or the new copy lands inside it.</p>
+  <p class="small">When it starts, Lander makes the copied files its own again, so it can write to them. If you back up again later, rename or move the old <strong>lander-backup</strong> folder first, or the new copy lands inside it.</p>
 
   <h2>Remove Lander</h2>
   <ol class="steps">
@@ -620,11 +617,17 @@ docker start lander</pre></div>
   <ul>
     <li><strong>If this browser is still signed in</strong> to the admin page, go to Users and click <strong>New password</strong> next to your name.</li>
     <li><strong>If you have a spare admin</strong>, sign in with it, and set a new password for your own user the same way.</li>
-    <li><strong>If neither works</strong>, Lander has no other way to reset a password yet. You can start again from nothing, which <strong>deletes all users, addons, libraries, settings and watch progress</strong>:</li>
+    <li><strong>If neither works</strong>, set a new password from the computer Lander runs on. Nothing else is lost: users, addons, libraries and watch progress all stay. In Terminal, PowerShell or a terminal on the computer (or your NAS's terminal), run this with your user name instead of <strong>admin</strong>:</li>
   </ul>
-  <div class="cmd"><div class="label">Copy and paste, one line at a time: this deletes everything</div><pre>docker rm -f lander
-docker volume rm lander-data</pre></div>
-  <p>Then paste the start command from Part 3 again and set Lander up as new. In ROVE, open Media servers, choose your old Lander entry, remove it, and add it again.</p>
+  <div class="cmd"><div class="label">Copy and paste</div><pre>docker exec lander lander reset-password admin</pre></div>
+  <figure>
+    <div class="term"><div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+<pre><span class="p">~ %</span> <span class="c">docker exec lander lander reset-password admin</span>
+<span class="o">The password of admin is now: q7Hm4TzWb2KpXr9e
+Every device signed in as admin signs in again with it.</span></pre></div>
+    <figcaption><b>What you'll see.</b> A new password, made up for you. Sign in with it, then choose your own under Users, <strong>New password</strong>. To pick it yourself instead, put it after your name: <code>docker exec lander lander reset-password admin MyNewPassword</code>. Forgot the user name too? <code>docker exec lander lander users</code> lists them.</figcaption>
+  </figure>
+  <p class="small"><span class="tag">NAS</span>If your NAS app has no terminal, add <code>LANDER_RESET_ADMIN_PASSWORD: "a new password"</code> under <code>environment:</code> in the project, start it once, sign in, and then delete that line again. Only someone who can change Lander's settings on the NAS can do this, so it is safe.</p>
 </section>
 
 <!-- ============================ QUICK REFERENCE ============================ -->
@@ -634,8 +637,7 @@ docker volume rm lander-data</pre></div>
   <table class="ref">
     <tr><th>Task</th><th>Command or place</th></tr>
     <tr><td>Check Docker</td><td><code>docker --version</code></td></tr>
-    <tr><td>Start Lander (Mac)</td><td><code>docker run -d --name lander --restart unless-stopped --platform linux/amd64 -p 8096:8096 -v lander-data:/data ghcr.io/sicknett/lander:latest</code></td></tr>
-    <tr><td>Start Lander (Windows, Linux)</td><td><code>docker run -d --name lander --restart unless-stopped -p 8096:8096 -v lander-data:/data ghcr.io/sicknett/lander:latest</code></td></tr>
+    <tr><td>Start Lander</td><td><code>docker run -d --name lander --restart unless-stopped -p 8096:8096 -v lander-data:/data ghcr.io/sicknett/lander:latest</code></td></tr>
     <tr><td>Admin page, on the same computer</td><td><code>http://localhost:8096</code></td></tr>
     <tr><td>Address for TV and phone</td><td><code>http://</code> + your computer's address + <code>:8096</code></td></tr>
     <tr><td>Find the address</td><td>Mac: <code>ipconfig getifaddr en0</code> &nbsp; Windows: <code>ipconfig</code> &nbsp; Linux: <code>hostname -I</code></td></tr>
@@ -645,6 +647,7 @@ docker volume rm lander-data</pre></div>
     <tr><td>Stop, start, restart</td><td><code>docker stop lander</code> &nbsp; <code>docker start lander</code> &nbsp; <code>docker restart lander</code></td></tr>
     <tr><td>Update</td><td><code>docker pull ghcr.io/sicknett/lander:latest</code>, then <code>docker rm -f lander</code>, then the start command again</td></tr>
     <tr><td>Back up</td><td><code>docker stop lander</code>, <code>docker cp lander:/data lander-backup</code>, <code>docker start lander</code></td></tr>
+    <tr><td>Forgot a password</td><td><code>docker exec lander lander reset-password</code> + the user name</td></tr>
     <tr><td>Remove Lander</td><td><code>docker rm -f lander</code> (add <code>docker volume rm lander-data</code> to delete all its data)</td></tr>
   </table>
   <div class="note"><b>The quick-reference commands are on one line each.</b>

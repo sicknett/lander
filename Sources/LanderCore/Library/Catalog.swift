@@ -85,13 +85,17 @@ public actor Catalog {
         guard let url = AddonClient.manifestURL(from: link) else {
             throw LanderError("That is not an addon link. It should look like https://…/manifest.json")
         }
+        // An addon at a home or local address may be fetched there, and only there, from now
+        // on: decided now, from what its address is today (`HomeAccess`).
+        let link = url.absoluteString
+        let home = await Task.detached { OutboundGuard.homeAccess(for: link) }.value
         let manifest: Manifest
         do {
-            manifest = try await addonClient.manifest(url)
+            manifest = try await addonClient.manifest(url, home: home)
         } catch {
             throw LanderError("The addon did not answer (\(SafeError.describe(error))).", status: 502)
         }
-        var addon = InstalledAddon(url: url.absoluteString, manifest: manifest, enabled: true, position: installed.count)
+        var addon = InstalledAddon(url: url.absoluteString, manifest: manifest, enabled: true, position: installed.count, home: home)
         if let at = installed.firstIndex(where: { $0.id == manifest.id }) {
             addon.position = installed[at].position
             addon.enabled = installed[at].enabled

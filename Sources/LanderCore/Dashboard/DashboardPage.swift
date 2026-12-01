@@ -125,7 +125,7 @@ function render() {
   $("#app").innerHTML = `
   <section><h2>Connect an app</h2>
     <p class="hint">In ROVE, Infuse, Swiftfin or any Jellyfin app, add a Jellyfin server at this address and sign in with a Lander user.</p>
-    <code>${esc(location.origin)}</code></section>
+    ${connectHTML()}</section>
 
   <section><h2>Addons</h2><p class="hint">Paste an addon's link. Links can carry keys: Lander keeps them only in its database and shows them hidden. Addons are asked in this order, and their sources are ranked in it.</p>
     <div class="row"><input class="grow" id="link" type="url" placeholder="https://…/manifest.json"><button class="primary" id="add">Add</button></div><p class="msg" id="addmsg"></p>
@@ -179,6 +179,21 @@ function render() {
     try { await call("POST", "/lander/api/users", { name: $("#un").value, password: $("#up").value, isAdmin: $("#ua").checked }); await load(); }
     catch (e) { say($("#umsg"), e.message); }
   };
+}
+
+function connectHTML() {
+  const c = state.connect || { addresses: [], port: 8096 };
+  const list = c.addresses.slice();
+  // The address this page was opened with works for others too, unless it means "this computer".
+  const local = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(location.hostname);
+  if (!local && !list.includes(location.origin)) list.push(location.origin);
+  if (list.length) return list.map(a => `<div style="margin:4px 0"><code>${esc(a)}</code></div>`).join("") +
+    (c.publicURLSet ? "" : `<p class="sub" style="margin-top:8px">If one of these doesn't work from your TV, use the computer's own address (below).</p>`) + howToFind(c, !!list.length);
+  return `<code>http://&lt;your computer's address&gt;:${c.port}</code>` + howToFind(c, false);
+}
+
+function howToFind(c, extra) {
+  return `<p class="sub" style="margin-top:8px">${extra ? "" : "Use your computer's home-network address, for example 192.168.1.20. "}Find it on a Mac in System Settings → Wi-Fi → Details; on Windows run <code>ipconfig</code> (IPv4 Address); on Linux run <code>hostname -I</code>; on a NAS it's in its network settings.${c.inContainer ? " If you changed the port in Docker, use that port." : ""}</p>`;
 }
 
 function renderAddons() {

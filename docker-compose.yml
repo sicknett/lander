@@ -1,12 +1,7 @@
-# Lander behind Caddy on the same machine. Caddy answers on 80/443 and passes requests to
-# Lander on 127.0.0.1:8096, for example with this in the Caddyfile:
-#
-#   lander.example.com {
-#       reverse_proxy 127.0.0.1:8096
-#   }
-#
-# Then open https://lander.example.com/web/ to make the admin account, add addons and choose
-# libraries, and add https://lander.example.com as a Jellyfin server in ROVE, Infuse or Swiftfin.
+# Lander with Docker Compose: works as it is on a NAS (Synology, QNAP, Unraid, TrueNAS) or any
+# computer with Docker. Start it, then open http://<this machine's address>:8096 to make the admin
+# account, add addons and choose libraries, and add that address as a Jellyfin server in ROVE,
+# Infuse or Swiftfin.
 
 services:
   lander:
@@ -14,18 +9,31 @@ services:
     container_name: lander
     restart: unless-stopped
     ports:
-      # Only this machine can reach it directly; everyone else comes through Caddy.
-      - "127.0.0.1:8096:8096"
+      # Every device at home can reach Lander on port 8096.
+      - "8096:8096"
+      # Behind a reverse proxy (Caddy, nginx) on the same machine, answer on this machine only:
+      # - "127.0.0.1:8096:8096"
     environment:
       LANDER_SERVER_NAME: "Lander"
-      # A TMDB key can be set here or in the dashboard (the dashboard's is used first).
+      # The address shown in the admin page for connecting apps, e.g. http://192.168.1.20:8096
+      # or https://lander.example.com. Without it the page explains how to find it.
+      # LANDER_PUBLIC_URL: ""
+      # A TMDB key can be set here or in the admin page (the admin page's is used first).
       # LANDER_TMDB_KEY: ""
-      # An admin made at the first start, instead of making one in the dashboard.
-      # LANDER_ADMIN_USER: ""
-      # LANDER_ADMIN_PASSWORD: ""
-      # How often libraries are read again from their addons, in hours.
+      # Forgot the admin password? Set a new one here, start once, then remove these lines.
+      # (Or run: docker exec lander lander reset-password <user>)
+      # LANDER_RESET_ADMIN_PASSWORD: ""
+      # LANDER_RESET_ADMIN_USER: ""
+      # Run as another user and group, as some NAS apps expect (the default is 10001).
+      # PUID: "1000"
+      # PGID: "1000"
       LANDER_REFRESH_HOURS: "6"
       LANDER_LOG_LEVEL: "info"
     volumes:
-      - ./lander-data:/data
-    mem_limit: 256m
+      # Lander's users, addons and settings, in a volume Docker keeps for it.
+      - lander-data:/data
+      # Or a folder you choose (Lander makes it its own at start), for example on a NAS:
+      # - /volume1/docker/lander:/data
+
+volumes:
+  lander-data:

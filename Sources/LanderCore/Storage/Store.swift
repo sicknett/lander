@@ -40,6 +40,9 @@ public final class Store: @unchecked Sendable {
             user_id TEXT NOT NULL, series_id TEXT NOT NULL, grp TEXT NOT NULL, PRIMARY KEY (user_id, series_id));
         CREATE TABLE IF NOT EXISTS probes (source_id TEXT PRIMARY KEY, json TEXT NOT NULL, at REAL NOT NULL);
         """)
+        // Added later: an addon's home access (`HomeAccess`), decided when it was added.
+        let columns = (try db.query("PRAGMA table_info(addons)")).compactMap { $0["name"]?.string }
+        if !columns.contains("home") { try db.execute("ALTER TABLE addons ADD COLUMN home TEXT") }
     }
 
     // MARK: Settings
@@ -151,16 +154,25 @@ public final class Store: @unchecked Sendable {
         ((try? db.query("SELECT * FROM addons ORDER BY position")) ?? []).compactMap { row in
             guard let url = row["url"]?.string, let json = row["manifest"]?.string,
                   let manifest = try? decoder.decode(Manifest.self, from: Data(json.utf8)) else { return nil }
-            return InstalledAddon(url: url, manifest: manifest, enabled: row["enabled"]?.bool ?? true, position: row["position"]?.int ?? 0)
+            var home = row["home"]?.string.flatMap { try? decoder.decode(HomeAccess.self, from: Data($0.utf8)) }
+            // Addons added before home access was kept: one written as a home or loopback address
+            // (never a name, which could point anywhere) gets it now.
+            if home == nil, let host = URL(string: url)?.host.map({ $0.lowercased() }),
+               let access = OutboundGuard.homeAccess(for: url), access.addresses == [OutboundGuard.normalised(host)] {
+                home = access
+            }
+            return InstalledAddon(url: url, manifest: manifest, enabled: row["enabled"]?.bool ?? true, position: row["position"]?.int ?? 0, home: home)
         }
     }
 
     public func saveAddon(_ addon: InstalledAddon) throws {
         let json = String(decoding: try encoder.encode(addon.manifest), as: UTF8.self)
+        let home = try addon.home.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
         try db.run("""
-            INSERT INTO addons (id, url, manifest, position, enabled) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(id) DO UPDATE SET url = excluded.url, manifest = excluded.manifest, position = excluded.position, enabled = excluded.enabled
-            """, addon.id, addon.url, json, addon.position, addon.enabled)
+            INSERT INTO addons (id, url, manifest, position, enabled, home) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET url = excluded.url, manifest = excluded.manifest, position = excluded.position,
+              enabled = excluded.enabled, home = excluded.home
+            """, addon.id, addon.url, json, addon.position, addon.enabled, home)
     }
 
     public func deleteAddon(_ id: String) throws {

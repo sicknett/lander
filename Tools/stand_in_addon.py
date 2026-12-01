@@ -16,10 +16,15 @@ Options:
     --id / --name         run a second copy as a different addon
     --subtitle-url URL    offer this subtitle address instead of its own (for checking what
                           Lander refuses to fetch)
-It also answers /redirect?to=<address> with a redirect, and /big with 6 MB of text.
+    --serve-file PATH     also serve this file at /file/<its name>, with byte ranges, so the
+                          sources can live on the addon's own address and port (an addon at a
+                          home address may only be fetched from by Lander there)
+It also answers /redirect?to=<address> with a redirect, and /big with 6 MB of text, and prints
+the Host header of each /file request.
 """
 import argparse
 import json
+import os
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse, parse_qs
@@ -45,6 +50,7 @@ def main():
     p.add_argument("--id", default="lander.stand-in")
     p.add_argument("--name", default="Stand-in sources")
     p.add_argument("--subtitle-url", default="")
+    p.add_argument("--serve-file", default="")
     args = p.parse_args()
 
     headers = {}
@@ -99,6 +105,8 @@ def main():
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
+            if args.serve_file and path == "/file/" + os.path.basename(args.serve_file):
+                return self.file()
             if path == "/big":
                 data = b"x" * (6 << 20)
                 self.send_response(200)
@@ -116,6 +124,39 @@ def main():
                 self.wfile.write(data)
                 return
             self.answer({"err": "not found"}, 404)
+
+        def file(self):
+            size = os.path.getsize(args.serve_file)
+            start, end = 0, size - 1
+            ranged = self.headers.get("Range", "")
+            if ranged.startswith("bytes="):
+                a, _, b = ranged[6:].partition("-")
+                if a:
+                    start = int(a)
+                    end = int(b) if b else size - 1
+                else:
+                    start = max(0, size - int(b))
+            end = min(end, size - 1)
+            print(f"file {ranged or 'whole'} host={self.headers.get('Host')}", flush=True)
+            self.send_response(206 if ranged else 200)
+            self.send_header("Content-Type", "video/x-matroska")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            if ranged:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            with open(args.serve_file, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                try:
+                    while left > 0:
+                        chunk = f.read(min(1 << 20, left))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
 
         def log_message(self, *_):
             pass

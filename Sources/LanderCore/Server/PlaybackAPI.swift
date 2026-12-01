@@ -71,7 +71,7 @@ extension Lander {
         let body: ProxyStream
         do {
             (head, body) = try await ProxyStream.open(url, headers: source.source.stream.requestHeaders ?? [:], range: r.headers["range"],
-                                                      allowedHost: source.source.addonHost)
+                                                      home: source.source.addonHome)
         } catch let refused as OutboundGuard.Refused {
             log.warning("play \(t.name): source refused (\(refused.reason))")
             return .error(502, "That source's address cannot be fetched by the server.")
@@ -107,7 +107,7 @@ extension Lander {
         let data: Data
         do {
             data = try await HTTPClient.shared.get(url, timeout: 15, limit: Limits.subtitle,
-                                                   destination: .outside(allowedHost: source.subtitles[at].originHost))
+                                                   destination: .outside(home: source.subtitles[at].originHome))
         } catch let refused as OutboundGuard.Refused {
             log.warning("subtitle refused (\(refused.reason))")
             return .error(502, "That subtitle's address cannot be fetched by the server.")

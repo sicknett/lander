@@ -65,12 +65,12 @@ public actor AddonClient {
 
     // MARK: Fetching
 
-    private func fetch(_ url: URL, keepFor ttl: TimeInterval, timeout: TimeInterval) async throws -> Data {
+    private func fetch(_ url: URL, home: HomeAccess?, keepFor ttl: TimeInterval, timeout: TimeInterval) async throws -> Data {
         if let hit = kept[url], hit.until > Date() { return hit.data }
         if let running = asking[url] { return try await running.value }
         let http = self.http
-        // An addon's own resources may be on its own (home) host; a redirect anywhere else private is refused.
-        let task = Task<Data, Error> { try await http.get(url, timeout: timeout, limit: Limits.json, destination: .outside(allowedHost: url.host)) }
+        // An addon at a home address may be asked there; nothing else private is fetched.
+        let task = Task<Data, Error> { try await http.get(url, timeout: timeout, limit: Limits.json, destination: .outside(home: home)) }
         asking[url] = task
         defer { asking[url] = nil }
         let data = try await task.value
@@ -108,8 +108,8 @@ public actor AddonClient {
         keptBytes = 0
     }
 
-    public func manifest(_ url: URL) async throws -> Manifest {
-        try JSONDecoder().decode(Manifest.self, from: try await fetch(url, keepFor: 0, timeout: 20))
+    public func manifest(_ url: URL, home: HomeAccess?) async throws -> Manifest {
+        try JSONDecoder().decode(Manifest.self, from: try await fetch(url, home: home, keepFor: 0, timeout: 20))
     }
 
     private struct Metas: Decodable {
@@ -148,7 +148,7 @@ public actor AddonClient {
     public func catalog(_ addon: InstalledAddon, type: String, id: String, extra: [(String, String)] = [], fresh: Bool = false) async throws -> [Meta] {
         guard let url = Self.resourceURL(addon, .catalog, type: type, id: id, extra: extra) else { return [] }
         if fresh { kept[url] = nil }
-        let answer = try JSONDecoder().decode(Metas.self, from: try await fetch(url, keepFor: 600, timeout: 25))
+        let answer = try JSONDecoder().decode(Metas.self, from: try await fetch(url, home: addon.home, keepFor: 600, timeout: 25))
         return answer.metas.filter { !$0.id.isEmpty && !$0.name.isEmpty && ($0.type == "movie" || $0.type == "series" || $0.type.isEmpty) }
     }
 
@@ -159,7 +159,7 @@ public actor AddonClient {
             guard let url = Self.resourceURL(addon, .meta, type: type, id: id) else { continue }
             if fresh { kept[url] = nil }
             do {
-                let data = try await fetch(url, keepFor: 3600, timeout: 20)
+                let data = try await fetch(url, home: addon.home, keepFor: 3600, timeout: 20)
                 if var meta = try JSONDecoder().decode(OneMeta.self, from: data).meta, !meta.id.isEmpty {
                     if meta.type.isEmpty { meta.type = type }
                     return meta
@@ -178,10 +178,9 @@ public actor AddonClient {
 
     public func streams(_ addon: InstalledAddon, type: String, id: String, timeout: TimeInterval) async throws -> [SourcedStream] {
         guard let url = Self.resourceURL(addon, .stream, type: type, id: id) else { return [] }
-        let answer = try JSONDecoder().decode(Streams.self, from: try await fetch(url, keepFor: 0, timeout: timeout))
-        let host = OutboundGuard.host(of: addon.url)
+        let answer = try JSONDecoder().decode(Streams.self, from: try await fetch(url, home: addon.home, keepFor: 0, timeout: timeout))
         return answer.streams.enumerated().map {
-            SourcedStream(stream: $1, addonId: addon.manifest.id, addonName: addon.manifest.name, rank: $0, addonHost: host)
+            SourcedStream(stream: $1, addonId: addon.manifest.id, addonName: addon.manifest.name, rank: $0, addonHome: addon.home)
         }
     }
 
@@ -191,11 +190,10 @@ public actor AddonClient {
         if let size = stream?.videoSize { extra.append(("videoSize", String(Int(size)))) }
         if let filename = stream?.filename { extra.append(("filename", filename)) }
         guard let url = Self.resourceURL(addon, .subtitles, type: type, id: id, extra: extra),
-              let data = try? await fetch(url, keepFor: 1800, timeout: 10) else { return [] }
-        let host = OutboundGuard.host(of: addon.url)
+              let data = try? await fetch(url, home: addon.home, keepFor: 1800, timeout: 10) else { return [] }
         return ((try? JSONDecoder().decode(Subtitles.self, from: data))?.subtitles ?? []).map {
             var s = $0
-            s.originHost = host
+            s.originHome = addon.home
             return s
         }
     }

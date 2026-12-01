@@ -249,7 +249,7 @@ public actor StreamResolver {
             // Subtitles that came with the stream are fetched under the stream addon's host rule.
             let own = (s.stream.subtitles ?? []).map { sub -> SubtitleRef in
                 var sub = sub
-                sub.originHost = s.addonHost
+                sub.originHome = s.addonHome
                 return sub
             }
             let resolved = ResolvedSource(id: id, source: s, details: SourceDetails.of(s.stream), subtitles: own + e.subtitles)

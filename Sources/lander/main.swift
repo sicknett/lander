@@ -8,9 +8,15 @@ import NIOCore
 //
 //   lander [--port 8096] [--host 0.0.0.0] [--data ./data]
 //
+//   lander reset-password <user> [new password]   sets a forgotten password (a random one is
+//                                                  made and printed when none is given)
+//   lander users                                   lists the users
+//
 // Environment: LANDER_PORT, LANDER_HOST, LANDER_DATA, LANDER_SERVER_NAME, LANDER_TMDB_KEY,
 // LANDER_ADMIN_USER and LANDER_ADMIN_PASSWORD (an admin made at the first start),
-// LANDER_REFRESH_HOURS, LANDER_LOG_LEVEL (debug, info, warning, error).
+// LANDER_RESET_ADMIN_PASSWORD and LANDER_RESET_ADMIN_USER (an admin's password set at start),
+// LANDER_PUBLIC_URL (the address shown for apps), LANDER_REFRESH_HOURS, LANDER_LOG_LEVEL
+// (debug, info, warning, error).
 
 let environment = ProcessInfo.processInfo.environment
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -32,8 +38,45 @@ if arguments.contains("--help") || arguments.contains("-h") {
       --data <dir>   where the database lives (default ./data, or LANDER_DATA)
 
     Open http://<host>:<port>/web/ to set it up.
+
+      lander reset-password <user> [new password]
+                     set a forgotten password; prints a new random one when none is given
+      lander users   list the users
+
+    In Docker: docker exec lander lander reset-password <user>
     """)
     exit(0)
+}
+
+// Maintenance from the machine itself: never reachable over the network.
+if let command = arguments.first, ["reset-password", "users"].contains(command) {
+    let folder = option("--data") ?? environment["LANDER_DATA"] ?? "./data"
+    let path = Lander.databasePath(in: folder)
+    guard FileManager.default.fileExists(atPath: path) else {
+        FileHandle.standardError.write(Data("No Lander database in \(folder). Give its folder with --data.\n".utf8))
+        exit(1)
+    }
+    Maintenance.becomeOwner(of: folder)
+    do {
+        let store = try Store(path: path)
+        if command == "users" {
+            for u in store.users() { print("\(u.name)\(u.isAdmin ? " (admin)" : "")") }
+            exit(0)
+        }
+        let rest = arguments.dropFirst().filter { !$0.hasPrefix("--") && $0 != option("--data") }
+        guard let name = rest.first else {
+            FileHandle.standardError.write(Data("Which user? lander reset-password <user> [new password]\n".utf8))
+            exit(2)
+        }
+        let given = rest.dropFirst().first
+        let password = try Maintenance.resetPassword(store, user: name, to: given)
+        print(given == nil ? "The password of \(name) is now: \(password)" : "The password of \(name) was changed.")
+        print("Every device signed in as \(name) signs in again with it.")
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("\(SafeError.describe(error))\n".utf8))
+        exit(1)
+    }
 }
 
 let port = option("--port").flatMap(Int.init) ?? environment["LANDER_PORT"].flatMap(Int.init) ?? 8096
@@ -45,6 +88,9 @@ config.serverName = environment["LANDER_SERVER_NAME"]
 config.tmdbKey = environment["LANDER_TMDB_KEY"].flatMap { $0.isEmpty ? nil : $0 }
 config.adminUser = environment["LANDER_ADMIN_USER"]
 config.adminPassword = environment["LANDER_ADMIN_PASSWORD"]
+config.resetAdminPassword = environment["LANDER_RESET_ADMIN_PASSWORD"]
+config.resetAdminUser = environment["LANDER_RESET_ADMIN_USER"]
+config.publicURL = environment["LANDER_PUBLIC_URL"].flatMap { $0.isEmpty ? nil : $0 }
 if let hours = environment["LANDER_REFRESH_HOURS"].flatMap(Double.init) { config.refreshHours = hours }
 
 let level: LanderLog.Level = switch environment["LANDER_LOG_LEVEL"]?.lowercased() {

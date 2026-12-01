@@ -117,6 +117,12 @@ public struct LanderConfig: Sendable {
     public var adminUser: String?
     public var adminPassword: String?
     public var passwordRounds = PasswordHash.defaultRounds
+    /// The address apps should use, when the admin sets one (`LANDER_PUBLIC_URL`).
+    public var publicURL: String?
+    /// `LANDER_RESET_ADMIN_PASSWORD` and `LANDER_RESET_ADMIN_USER`: a forgotten admin password
+    /// set again at start, from the machine itself.
+    public var resetAdminPassword: String?
+    public var resetAdminUser: String?
     public var refreshInBackground = true
 
     public init(dataDirectory: String, port: Int) {
@@ -176,7 +182,7 @@ public final class Lander: Sendable {
         self.config = config
         self.log = log
         try FileManager.default.createDirectory(atPath: config.dataDirectory, withIntermediateDirectories: true)
-        let store = try Store(path: (config.dataDirectory as NSString).appendingPathComponent("lander.sqlite"))
+        let store = try Store(path: Self.databasePath(in: config.dataDirectory))
         self.store = store
         if let id = store.setting("server_id") {
             serverId = id
@@ -200,6 +206,16 @@ public final class Lander: Sendable {
             try store.addUser(name: name, password: password, isAdmin: true, rounds: config.passwordRounds)
             log.info("admin user created from the environment")
         }
+        if let password = config.resetAdminPassword, !password.isEmpty {
+            // The password itself is never logged.
+            if let name = try Maintenance.resetFromEnvironment(store, password: password, user: config.resetAdminUser, rounds: config.passwordRounds) {
+                log.warning("the password of \(name) was reset from LANDER_RESET_ADMIN_PASSWORD; remove that setting now")
+            }
+        }
+    }
+
+    public static func databasePath(in folder: String) -> String {
+        (folder as NSString).appendingPathComponent("lander.sqlite")
     }
 
     /// Starts the background work: reading libraries now and then.

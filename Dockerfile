@@ -15,17 +15,19 @@ RUN swift build -c release --product lander --static-swift-stdlib \
  && strip /usr/local/bin/lander
 
 FROM ubuntu:24.04
-# libcurl is what Foundation's networking uses on Linux; sqlite3 holds Lander's data.
+# libcurl is what Foundation's networking uses on Linux; sqlite3 holds Lander's data. setpriv
+# (util-linux, in every Ubuntu image) lets the entrypoint drop from root to Lander's own user.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates libcurl4 libsqlite3-0 tzdata \
  && rm -rf /var/lib/apt/lists/* \
- && useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin lander \
+ && useradd --system --uid 10001 --user-group --home-dir /data --shell /usr/sbin/nologin lander \
  && mkdir -p /data && chown lander:lander /data
 COPY --from=build /usr/local/bin/lander /usr/local/bin/lander
-USER lander
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+# Starts as root only to give the data folder to Lander's user, then runs Lander as that user.
 ENV LANDER_DATA=/data \
     LANDER_PORT=8096 \
     LANDER_HOST=0.0.0.0
 EXPOSE 8096
 VOLUME ["/data"]
-ENTRYPOINT ["/usr/local/bin/lander"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

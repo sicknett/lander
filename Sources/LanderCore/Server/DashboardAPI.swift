@@ -166,6 +166,19 @@ extension Lander {
         return .object(["ok": true])
     }
 
+    /// The addresses to show under "Connect an app": the one the admin set, then this machine's
+    /// home-network addresses. In Docker the container's own address is useless to a TV, so then
+    /// the page says to use the computer's address instead.
+    private func connectInfo() -> [String: Any] {
+        var addresses: [String] = []
+        if let url = config.publicURL?.trimmingCharacters(in: .whitespaces), !url.isEmpty {
+            addresses.append(url.hasSuffix("/") ? String(url.dropLast()) : url)
+        }
+        addresses += HostAddresses.shareable().map { "http://\($0):\(config.port)" }
+        return ["addresses": addresses, "port": config.port, "inContainer": HostAddresses.inContainer,
+                "publicURLSet": config.publicURL?.isEmpty == false]
+    }
+
     private func dashboardState() async -> [String: Any] {
         let addons = await catalog.addons()
         let libraries = await catalog.allLibraries()
@@ -208,6 +221,7 @@ extension Lander {
                 "tmdbKeySet": settings.tmdbKey != nil, "tmdbFromEnvironment": store.setting("tmdb_key") == nil && config.tmdbKey != nil,
                 "waitSeconds": await resolver.waitBudget, "cacheMinutes": await resolver.keepFor / 60, "language": await tmdb.language,
             ] as [String: Any],
+            "connect": connectInfo(),
             "addons": addonList,
             "libraries": libraryList,
             "users": users,

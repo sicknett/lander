@@ -7,46 +7,100 @@ import Musl
 import Darwin
 #endif
 
-/// Decides which addresses Lander itself may fetch. Addresses come from addons (sources,
-/// subtitles, redirects), so without this a hostile addon or a crafted source could make Lander
-/// reach the machine it runs on, the home network, or a cloud metadata service. Only http and
-/// https are fetched, and only from public addresses, checked after DNS and again on every
-/// redirect. One exception: an addon the admin added at a home or local address may serve its
-/// own files from that same host (that is how home setups work); no other private host is allowed.
+/// The one home or local address an addon may serve its own files from: decided when the admin
+/// adds the addon, from its link. Only an addon whose host was then a private or loopback address
+/// (written as one, or a name that resolved only to such addresses) gets it, and only for those
+/// addresses and that port. An addon on a public name never does, whatever its name points at later.
+public struct HomeAccess: Codable, Sendable, Equatable, Hashable {
+    public var addresses: [String]
+    public var port: Int
+
+    public init(addresses: [String], port: Int) {
+        self.addresses = addresses
+        self.port = port
+    }
+}
+
+/// Decides which addresses Lander itself may fetch, and how it connects to them. Addresses come
+/// from addons (sources, subtitles, redirects), so without this a hostile addon or a crafted
+/// source could make Lander reach the machine it runs on, the home network, or a cloud metadata
+/// service. Only http and https are fetched, and only from public addresses (or an addon's own
+/// `HomeAccess`), checked after DNS and again on every redirect. The answer checked is the one
+/// connected to: plain http connects to the checked address itself; https keeps its certificate
+/// check (a rebound name cannot show a valid certificate) and must resolve the same way twice.
 public enum OutboundGuard {
     public struct Refused: Error, CustomStringConvertible {
         public let reason: String
         public var description: String { "refused to fetch: \(reason)" }
     }
 
-    /// Throws unless Lander may fetch `url`. `allowedHost` is the host of the addon the address
-    /// came from (compared without regard to case).
-    public static func check(_ url: URL, allowedHost: String?) throws {
+    /// What to connect to: the address to ask (for http, the checked IP itself), and the name to
+    /// send as `Host` when it was replaced.
+    public struct Target: Sendable, Equatable {
+        public var url: URL
+        public var hostHeader: String?
+    }
+
+    public typealias Resolver = @Sendable (String) -> [Address]
+
+    static func defaultPort(_ scheme: String) -> Int { scheme == "https" ? 443 : 80 }
+
+    /// Checks `url` and says how to connect to it. Throws when Lander must not fetch it.
+    public static func prepare(_ url: URL, home: HomeAccess?, resolver: Resolver = OutboundGuard.resolve) throws -> Target {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             throw Refused(reason: "only http and https addresses are fetched")
         }
-        guard var host = url.host?.lowercased(), !host.isEmpty else { throw Refused(reason: "the address has no host") }
-        if host.hasPrefix("["), host.hasSuffix("]") { host = String(host.dropFirst().dropLast()) }
-        if let allowed = allowedHost?.lowercased(), Self.normalised(allowed) == host { return }
-        let addresses = resolve(host)
+        guard let rawHost = url.host, !rawHost.isEmpty else { throw Refused(reason: "the address has no host") }
+        let host = normalised(rawHost)
+        let port = url.port ?? defaultPort(scheme)
+        let addresses = resolver(host)
         guard !addresses.isEmpty else { throw Refused(reason: "the host could not be found") }
-        if let bad = addresses.first(where: isPrivate) {
-            throw Refused(reason: "\(bad.description) is a local or private address")
+        for a in addresses where isPrivate(a) {
+            guard let home, home.port == port, home.addresses.contains(a.description) else {
+                throw Refused(reason: "\(a.description) is a local or private address")
+            }
+        }
+        if scheme == "https" {
+            // The certificate check stops a rebound name; a second, different answer is refused too.
+            let again = resolver(host)
+            guard Set(again) == Set(addresses) else { throw Refused(reason: "the host's address changed while it was checked") }
+            return Target(url: url, hostHeader: nil)
+        }
+        // Plain http: connect to the address just checked, so the connection cannot go elsewhere.
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw Refused(reason: "the address could not be read") }
+        // IPv4 first: a home server is far more often reachable on it.
+        let chosen = addresses.first { if case .v4 = $0 { return true } else { return false } } ?? addresses[0]
+        switch chosen {
+        case .v4: parts.host = chosen.description
+        case .v6: parts.percentEncodedHost = "[\(chosen.description)]"
+        }
+        guard let pinned = parts.url else { throw Refused(reason: "the address could not be read") }
+        let header = rawHost.contains(":") && !rawHost.hasPrefix("[") ? "[\(rawHost)]" : rawHost
+        return Target(url: pinned, hostHeader: url.port.map { "\(header):\($0)" } ?? header)
+    }
+
+    /// The same, run away from the caller's thread (DNS can take a moment).
+    public static func prepareAsync(_ url: URL, home: HomeAccess?) async throws -> Target {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Target, Error>) in
+            DispatchQueue.global().async {
+                do { c.resume(returning: try prepare(url, home: home)) } catch { c.resume(throwing: error) }
+            }
         }
     }
 
-    /// The same check, run away from the caller's thread (DNS can take a moment).
-    public static func checkAsync(_ url: URL, allowedHost: String?) async throws {
-        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-            DispatchQueue.global().async {
-                do {
-                    try check(url, allowedHost: allowedHost)
-                    c.resume()
-                } catch {
-                    c.resume(throwing: error)
-                }
-            }
-        }
+    /// Whether Lander may fetch `url` (the check alone).
+    public static func check(_ url: URL, home: HomeAccess?, resolver: Resolver = OutboundGuard.resolve) throws {
+        _ = try prepare(url, home: home, resolver: resolver)
+    }
+
+    /// The home access an addon's link earns: its host is a private or loopback address, or a name
+    /// that resolves only to such addresses. Nil for an addon on a public address.
+    public static func homeAccess(for link: String, resolver: Resolver = OutboundGuard.resolve) -> HomeAccess? {
+        guard let url = URL(string: link), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host.map(normalised), !host.isEmpty else { return nil }
+        let addresses = resolver(host)
+        guard !addresses.isEmpty, addresses.allSatisfy(isPrivate) else { return nil }
+        return HomeAccess(addresses: addresses.map(\.description), port: url.port ?? defaultPort(scheme))
     }
 
     static func normalised(_ host: String) -> String {
@@ -55,14 +109,9 @@ public enum OutboundGuard {
         return h
     }
 
-    /// The host of an addon's manifest link, which its own files may share.
-    public static func host(of link: String) -> String? {
-        URL(string: link)?.host.map(normalised)
-    }
-
     // MARK: Addresses
 
-    public enum Address: Equatable, CustomStringConvertible {
+    public enum Address: Hashable, Sendable, CustomStringConvertible {
         case v4([UInt8])
         case v6([UInt8])
 
@@ -76,7 +125,7 @@ public enum OutboundGuard {
     }
 
     /// Every address the host resolves to (a literal address resolves to itself).
-    static func resolve(_ host: String) -> [Address] {
+    public static func resolve(_ host: String) -> [Address] {
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
         #if canImport(Glibc) || canImport(Musl)
@@ -95,12 +144,14 @@ public enum OutboundGuard {
                 case AF_INET:
                     sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { p in
                         var addr = p.pointee.sin_addr
-                        out.append(.v4(withUnsafeBytes(of: &addr) { Array($0) }))
+                        let a = Address.v4(withUnsafeBytes(of: &addr) { Array($0) })
+                        if !out.contains(a) { out.append(a) }
                     }
                 case AF_INET6:
                     sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { p in
                         var addr = p.pointee.sin6_addr
-                        out.append(.v6(withUnsafeBytes(of: &addr) { Array($0) }))
+                        let a = Address.v6(withUnsafeBytes(of: &addr) { Array($0) })
+                        if !out.contains(a) { out.append(a) }
                     }
                 default:
                     break

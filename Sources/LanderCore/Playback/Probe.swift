@@ -318,7 +318,7 @@ public actor ProbeCache {
         defer { running.remove(source.id) }
         do {
             let data = try await http.head(of: url, bytes: headBytes, headers: source.source.stream.requestHeaders ?? [:],
-                                           destination: .outside(allowedHost: source.source.addonHost))
+                                           destination: .outside(home: source.source.addonHome))
             guard let r = MatroskaProbe.read(data) else { return nil }
             known[source.id] = r
             if known.count > 2000 { known = [:] }

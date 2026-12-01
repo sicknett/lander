@@ -144,6 +144,7 @@ extension Lander {
     // MARK: - Server and users
 
     func localAddress(_ r: APIRequest) -> String {
+        if let url = config.publicURL, !url.isEmpty { return url.hasSuffix("/") ? String(url.dropLast()) : url }
         let host = r.headers["x-forwarded-host"] ?? r.headers["host"] ?? "localhost:\(config.port)"
         let scheme = r.headers["x-forwarded-proto"] ?? "http"
         return "\(scheme)://\(host)"

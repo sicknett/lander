@@ -224,14 +224,18 @@ public struct InstalledAddon: Codable, Hashable, Sendable, Identifiable {
     public var manifest: Manifest
     public var enabled: Bool
     public var position: Int
+    /// Set when the admin added the addon at a home or local address: the addresses and port its
+    /// own files may be fetched from (`OutboundGuard`). Nil for an addon on a public address.
+    public var home: HomeAccess?
 
     public var id: String { manifest.id }
 
-    public init(url: String, manifest: Manifest, enabled: Bool = true, position: Int = 0) {
+    public init(url: String, manifest: Manifest, enabled: Bool = true, position: Int = 0, home: HomeAccess? = nil) {
         self.url = url
         self.manifest = manifest
         self.enabled = enabled
         self.position = position
+        self.home = home
     }
 
     private func spec(_ resource: Resource) -> (types: [String]?, idPrefixes: [String]?)? {
@@ -404,9 +408,8 @@ public struct SubtitleRef: Codable, Hashable, Sendable {
     public var label: String?
     /// Marked by the addon as for the deaf or hard of hearing.
     public var hearingImpaired: Bool?
-    /// The host of the addon that gave this subtitle (its own files may be on a home address).
-    /// Set by Lander, never read from the addon.
-    public var originHost: String?
+    /// The home access of the addon that gave this subtitle. Set by Lander, never read from the addon.
+    public var originHome: HomeAccess?
 
     enum CodingKeys: String, CodingKey { case id, url, lang, label, hearingImpaired }
 
@@ -522,18 +525,18 @@ public struct SourcedStream: Hashable, Sendable, Identifiable {
     public var addonName: String
     /// Its place in its addon's list, which the addon chose.
     public var rank: Int
-    /// The host of the addon's own link: the one home or local address its files may be fetched
-    /// from by Lander (`OutboundGuard`).
-    public var addonHost: String?
+    /// The addon's home access: the one home or local address its files may be fetched from by
+    /// Lander (`OutboundGuard`). Nil for an addon on a public address.
+    public var addonHome: HomeAccess?
 
     public var id: String { "\(addonId)#\(rank)" }
 
-    public init(stream: StreamLink, addonId: String, addonName: String, rank: Int, addonHost: String? = nil) {
+    public init(stream: StreamLink, addonId: String, addonName: String, rank: Int, addonHome: HomeAccess? = nil) {
         self.stream = stream
         self.addonId = addonId
         self.addonName = addonName
         self.rank = rank
-        self.addonHost = addonHost
+        self.addonHome = addonHome
     }
 }
 

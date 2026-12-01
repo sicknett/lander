@@ -39,7 +39,29 @@ public enum SafeError {
 /// addon, which `OutboundGuard` checks before the request and on every redirect.
 public enum Destination: Sendable {
     case trusted
-    case outside(allowedHost: String?)
+    /// `home`: the addon's own home address, when it has one (`HomeAccess`).
+    case outside(home: HomeAccess?)
+}
+
+/// Lander follows an outside address's redirects itself, one hop at a time, so each new address is
+/// checked and connected to the same way as the first.
+enum Hops {
+    static let most = 5
+
+    /// The request for one hop: to the checked address, with the name as `Host` for plain http.
+    static func request(_ base: URLRequest, _ target: OutboundGuard.Target) -> URLRequest {
+        var r = base
+        r.url = target.url
+        if let host = target.hostHeader { r.setValue(host, forHTTPHeaderField: "Host") }
+        return r
+    }
+
+    /// Where a redirect answer points, read against the address asked (not the pinned one).
+    static func next(_ response: HTTPURLResponse, from url: URL) -> URL? {
+        guard (300..<400).contains(response.statusCode), response.statusCode != 304,
+              let location = response.value(forHTTPHeaderField: "Location") else { return nil }
+        return URL(string: location, relativeTo: url)?.absoluteURL
+    }
 }
 
 /// An answer larger than the request allows.
@@ -98,7 +120,6 @@ public final class HTTPClient: NSObject, URLSessionDataDelegate, @unchecked Send
         var response: HTTPURLResponse?
         var failure: Error?
         var finishedEarly = false
-        var redirects = 0
 
         init(body: CappedBody, destination: Destination, continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) {
             self.body = body
@@ -129,8 +150,19 @@ public final class HTTPClient: NSObject, URLSessionDataDelegate, @unchecked Send
     /// cancels the request.
     public func data(_ request: URLRequest, limit: Int = Limits.json, truncate: Bool = false,
                      destination: Destination = .trusted) async throws -> (Data, HTTPURLResponse) {
-        guard let url = request.url else { throw URLError(.badURL) }
-        if case .outside(let host) = destination { try await OutboundGuard.checkAsync(url, allowedHost: host) }
+        guard case .outside(let home) = destination else { return try await hop(request, limit: limit, truncate: truncate, destination: destination) }
+        guard var url = request.url else { throw URLError(.badURL) }
+        for _ in 0...Hops.most {
+            let target = try await OutboundGuard.prepareAsync(url, home: home)
+            let (data, response) = try await hop(Hops.request(request, target), limit: limit, truncate: truncate, destination: destination)
+            guard let next = Hops.next(response, from: url) else { return (data, response) }
+            url = next
+        }
+        throw OutboundGuard.Refused(reason: "too many redirects")
+    }
+
+    /// One request. Outside addresses' redirects come back as answers, for `data` to check.
+    private func hop(_ request: URLRequest, limit: Int, truncate: Bool, destination: Destination) async throws -> (Data, HTTPURLResponse) {
         let box = TaskBox()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) in
@@ -149,25 +181,9 @@ public final class HTTPClient: NSObject, URLSessionDataDelegate, @unchecked Send
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                            newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let c = collector(task) else { return completionHandler(request) }
-        c.redirects += 1
-        if c.redirects > 5 {
-            c.failure = OutboundGuard.Refused(reason: "too many redirects")
-            completionHandler(nil)
-            task.cancel()
-            return
-        }
-        if case .outside(let host) = c.destination {
-            do {
-                guard let next = request.url else { throw URLError(.badURL) }
-                try OutboundGuard.check(next, allowedHost: host)
-            } catch {
-                c.failure = error
-                completionHandler(nil)
-                task.cancel()
-                return
-            }
-        }
+        // Outside addresses: never followed here; the redirect comes back as the answer and
+        // `data` checks the next address before asking it.
+        if let c = collector(task), case .outside = c.destination { return completionHandler(nil) }
         completionHandler(request)
     }
 
@@ -286,8 +302,6 @@ public final class ProxyStream: NSObject, URLSessionDataDelegate, @unchecked Sen
     private var paused = false
     private var task: URLSessionDataTask?
     private var session: URLSession?
-    private var allowedHost: String?
-    private var redirects = 0
     private var refusal: Error?
 
     private static let high = 8 << 20
@@ -295,11 +309,23 @@ public final class ProxyStream: NSObject, URLSessionDataDelegate, @unchecked Sen
 
     /// Opens the source with the client's range and the source's own headers, and waits for its
     /// answer's head.
-    public static func open(_ url: URL, headers: [String: String], range: String?, allowedHost: String?) async throws -> (Head, ProxyStream) {
-        try await OutboundGuard.checkAsync(url, allowedHost: allowedHost)
+    public static func open(_ url: URL, headers: [String: String], range: String?, home: HomeAccess?) async throws -> (Head, ProxyStream) {
+        var url = url
+        for _ in 0...Hops.most {
+            let target = try await OutboundGuard.prepareAsync(url, home: home)
+            let (head, stream) = try await openHop(url, target, headers: headers, range: range)
+            guard (300..<400).contains(head.status), head.status != 304, let location = head.headers.first(where: { $0.key.lowercased() == "location" })?.value,
+                  let next = URL(string: location, relativeTo: url)?.absoluteURL else { return (head, stream) }
+            stream.cancel()
+            url = next
+        }
+        throw OutboundGuard.Refused(reason: "too many redirects")
+    }
+
+    private static func openHop(_ url: URL, _ target: OutboundGuard.Target, headers: [String: String], range: String?) async throws -> (Head, ProxyStream) {
         let stream = ProxyStream()
-        stream.allowedHost = allowedHost
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: target.url)
+        if let host = target.hostHeader { request.setValue(host, forHTTPHeaderField: "Host") }
         request.timeoutInterval = 30
         request.setValue(HTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
         for (k, v) in headers { request.setValue(v, forHTTPHeaderField: k) }
@@ -320,26 +346,11 @@ public final class ProxyStream: NSObject, URLSessionDataDelegate, @unchecked Sen
         return (head, stream)
     }
 
-    /// Each redirect is checked before it is followed, as the first address was.
+    /// Redirects are never followed here: they come back as the answer, and `open` checks the
+    /// next address before asking it.
     public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                            newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        lock.lock()
-        redirects += 1
-        let count = redirects
-        let host = allowedHost
-        lock.unlock()
-        do {
-            guard count <= 5 else { throw OutboundGuard.Refused(reason: "too many redirects") }
-            guard let next = request.url else { throw URLError(.badURL) }
-            try OutboundGuard.check(next, allowedHost: host)
-            completionHandler(request)
-        } catch {
-            lock.lock()
-            refusal = error
-            lock.unlock()
-            completionHandler(nil)
-            task.cancel()
-        }
+        completionHandler(nil)
     }
 
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
