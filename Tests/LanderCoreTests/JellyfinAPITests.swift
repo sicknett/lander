@@ -289,3 +289,22 @@ final class JellyfinAPITests: XCTestCase {
 extension Catalog {
     func setChildren(_ id: String, _ list: [String]) { setChildrenForTests(id, list) }
 }
+
+final class LookupBudgetTests: XCTestCase {
+    func testASlowAnswerIsNotWaitedForPastTheBudget() async {
+        let slow = Task<String?, Never> {
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            return "late"
+        }
+        let started = Date()
+        let answer = await Catalog.value(of: slow, within: 0.2)
+        XCTAssertNil(answer, "no answer within the budget")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+        let quick = Task<String?, Never> { "now" }
+        let got = await Catalog.value(of: quick, within: 2)
+        XCTAssertEqual(got, .some("now"))
+        let none = Task<String?, Never> { nil }
+        let missing = await Catalog.value(of: none, within: 2)
+        XCTAssertEqual(missing, .some(nil), "a quick no is a no, not a timeout")
+    }
+}

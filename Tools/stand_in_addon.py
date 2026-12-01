@@ -14,6 +14,8 @@ Options:
     --delay SECONDS       answer source requests this much later (a slow addon)
     --fail                answer source requests with an error (an addon that is down)
     --id / --name         run a second copy as a different addon
+    --meta-delay SECONDS  also answer meta requests (a made-up title for any IMDb id), this much
+                          later (a slow metadata addon)
     --subtitle-url URL    offer this subtitle address instead of its own (for checking what
                           Lander refuses to fetch)
     --serve-file PATH     also serve this file at /file/<its name>, with byte ranges, so the
@@ -51,6 +53,7 @@ def main():
     p.add_argument("--name", default="Stand-in sources")
     p.add_argument("--subtitle-url", default="")
     p.add_argument("--serve-file", default="")
+    p.add_argument("--meta-delay", type=float, default=-1)
     args = p.parse_args()
 
     headers = {}
@@ -59,10 +62,11 @@ def main():
     if args.referer:
         headers["Referer"] = args.referer
 
+    resources = ["stream", "subtitles"] + (["meta"] if args.meta_delay >= 0 else [])
     manifest = {
         "id": args.id, "version": "1.0.0", "name": args.name,
         "description": "Test sources that all play one file. For checking only.",
-        "resources": ["stream", "subtitles"], "types": ["movie", "series"], "idPrefixes": ["tt"], "catalogs": [],
+        "resources": resources, "types": ["movie", "series"], "idPrefixes": ["tt"], "catalogs": [],
     }
 
     def source(label, release, size, group):
@@ -86,6 +90,14 @@ def main():
             path = unquote(self.path.split("?")[0])
             if path == "/manifest.json":
                 return self.answer(manifest)
+            if path.startswith("/meta/") and args.meta_delay >= 0:
+                time.sleep(args.meta_delay)
+                kind, ident = path[len("/meta/"):].removesuffix(".json").split("/", 1)
+                meta = {"id": ident, "type": kind, "name": f"Stand-in title {ident}", "releaseInfo": "1999"}
+                if kind == "series":
+                    meta["videos"] = [{"id": f"{ident}:1:{e}", "title": f"Episode {e}", "season": 1, "episode": e,
+                                       "released": "2001-01-0{}T00:00:00.000Z".format(e)} for e in range(1, 4)]
+                return self.answer({"meta": meta})
             if path.startswith("/stream/"):
                 if args.delay:
                     time.sleep(args.delay)

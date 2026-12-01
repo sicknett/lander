@@ -2,6 +2,7 @@ import Foundation
 import Hummingbird
 import LanderCore
 import NIOCore
+import NIOPosix
 
 // Lander's command line: where its data lives and which port it answers on. Everything can
 // also come from the environment, which is how Docker sets it.
@@ -15,8 +16,9 @@ import NIOCore
 // Environment: LANDER_PORT, LANDER_HOST, LANDER_DATA, LANDER_SERVER_NAME, LANDER_TMDB_KEY,
 // LANDER_ADMIN_USER and LANDER_ADMIN_PASSWORD (an admin made at the first start),
 // LANDER_RESET_ADMIN_PASSWORD and LANDER_RESET_ADMIN_USER (an admin's password set at start),
-// LANDER_PUBLIC_URL (the address shown for apps), LANDER_REFRESH_HOURS, LANDER_LOG_LEVEL
-// (debug, info, warning, error).
+// LANDER_PUBLIC_URL (the address shown for apps), LANDER_DISCOVERY_PORT (UDP port for Jellyfin's
+// local network discovery, default 7359; "off" turns it off), LANDER_REFRESH_HOURS,
+// LANDER_LOG_LEVEL (debug, info, warning, error).
 
 let environment = ProcessInfo.processInfo.environment
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -36,6 +38,9 @@ if arguments.contains("--help") || arguments.contains("-h") {
       --port <n>     port to answer on (default 8096, or LANDER_PORT)
       --host <addr>  address to listen on (default 0.0.0.0, or LANDER_HOST)
       --data <dir>   where the database lives (default ./data, or LANDER_DATA)
+      --discovery-port <n>
+                     UDP port apps find Lander on (default 7359, or LANDER_DISCOVERY_PORT)
+      --no-discovery do not answer apps looking for servers on the home network
 
     Open http://<host>:<port>/web/ to set it up.
 
@@ -164,9 +169,63 @@ let responder = CallbackResponder<BasicRequestContext> { request, context in
     }
 }
 
+// Jellyfin's local network discovery: apps ask on UDP 7359 and Lander says where it is.
+let discoverySetting = (option("--discovery-port") ?? environment["LANDER_DISCOVERY_PORT"] ?? String(Discovery.defaultPort)).lowercased()
+if !arguments.contains("--no-discovery"), !["off", "0", "false", "no"].contains(discoverySetting),
+   let discoveryPort = Int(discoverySetting) {
+    let serverId = lander.serverId
+    let publicURL = config.publicURL
+    let answer: @Sendable (String, String) -> String? = { text, sender in
+        Discovery.answer(to: text, from: sender, publicURL: publicURL, port: port, serverId: serverId, serverName: lander.serverName)
+    }
+    do {
+        _ = try await DatagramBootstrap(group: MultiThreadedEventLoopGroup.singleton)
+            .channelOption(.socketOption(.so_reuseaddr), value: 1)
+            .channelInitializer { channel in
+                channel.eventLoop.makeCompletedFuture {
+                    try channel.pipeline.syncOperations.addHandler(DiscoveryHandler(answer: answer, log: log))
+                }
+            }
+            .bind(host: host.contains(":") ? "::" : "0.0.0.0", port: discoveryPort)
+            .get()
+        log.info("answering Jellyfin discovery on UDP \(discoveryPort)")
+    } catch {
+        log.warning("Jellyfin discovery is off: UDP \(discoveryPort) could not be opened (\(error))")
+    }
+}
+
 let app = Application(
     responder: responder,
     configuration: .init(address: .hostname(host, port: port), serverName: "Lander")
 )
 log.info("Lander \(LanderVersion.version) answering on \(host):\(port), data in \(data)")
 try await app.runService()
+
+/// Answers "Who is JellyfinServer?" datagrams with where Lander is.
+final class DiscoveryHandler: ChannelInboundHandler, Sendable {
+    typealias InboundIn = AddressedEnvelope<ByteBuffer>
+    typealias OutboundOut = AddressedEnvelope<ByteBuffer>
+
+    let answer: @Sendable (String, String) -> String?
+    let log: LanderLog
+
+    init(answer: @escaping @Sendable (String, String) -> String?, log: LanderLog) {
+        self.answer = answer
+        self.log = log
+    }
+
+    func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+        let envelope = unwrapInboundIn(data)
+        // Questions are a few dozen bytes: anything long is not one.
+        guard envelope.data.readableBytes <= 512, let sender = envelope.remoteAddress.ipAddress else { return }
+        let text = String(buffer: envelope.data)
+        guard let reply = answer(text, sender) else { return }
+        let buffer = context.channel.allocator.buffer(string: reply)
+        context.writeAndFlush(wrapOutboundOut(AddressedEnvelope(remoteAddress: envelope.remoteAddress, data: buffer)), promise: nil)
+        log.debug("answered discovery from \(sender)")
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        // A failed reply (the asker went away) is not a reason to stop listening.
+    }
+}

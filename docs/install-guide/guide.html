@@ -250,12 +250,12 @@ td:first-child { white-space: nowrap; }
   <h2><span class="tag">Mac</span>In Terminal</h2>
   <p>Copy the whole box, all three lines, paste it into Terminal and press Return.</p>
   <div class="cmd"><div class="label">Copy and paste</div><pre>docker run -d --name lander --restart unless-stopped \
-  -p 8096:8096 -v lander-data:/data \
+  -p 8096:8096 -p 7359:7359/udp -v lander-data:/data \
   ghcr.io/sicknett/lander:latest</pre></div>
   <figure>
     <div class="term"><div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
 <pre><span class="p">~ %</span> <span class="c">docker run -d --name lander --restart unless-stopped \
-&gt;   -p 8096:8096 -v lander-data:/data \
+&gt;   -p 8096:8096 -p 7359:7359/udp -v lander-data:/data \
 &gt;   ghcr.io/sicknett/lander:latest</span>
 <span class="o">Unable to find image 'ghcr.io/sicknett/lander:latest' locally
 latest: Pulling from sicknett/lander
@@ -271,13 +271,13 @@ Status: Downloaded newer image for ghcr.io/sicknett/lander:latest
   <h2><span class="tag">Windows</span>In PowerShell</h2>
   <p>Copy the whole box, all three lines, paste it into PowerShell and press Enter. In PowerShell the <code>`</code> mark at the end of a line means "the command carries on below". If you type the command yourself, you can put it all on one line and leave the <code>`</code> marks out.</p>
   <div class="cmd"><div class="label">Copy and paste</div><pre>docker run -d --name lander --restart unless-stopped `
-  -p 8096:8096 -v lander-data:/data `
+  -p 8096:8096 -p 7359:7359/udp -v lander-data:/data `
   ghcr.io/sicknett/lander:latest</pre></div>
   <p class="small">You'll see the same kind of download lines as on the Mac, ending with a long string of letters and numbers.</p>
 
   <h2><span class="tag">Linux</span>In a terminal</h2>
   <div class="cmd"><div class="label">Copy and paste</div><pre>docker run -d --name lander --restart unless-stopped \
-  -p 8096:8096 -v lander-data:/data \
+  -p 8096:8096 -p 7359:7359/udp -v lander-data:/data \
   ghcr.io/sicknett/lander:latest</pre></div>
 
   <h3>What the command means</h3>
@@ -287,6 +287,7 @@ Status: Downloaded newer image for ghcr.io/sicknett/lander:latest
     <tr><td><code>--name lander</code></td><td>Call the container "lander", so later commands can find it.</td></tr>
     <tr><td><code>--restart unless-stopped</code></td><td>Start Lander again after a restart, unless you stopped it yourself.</td></tr>
     <tr><td><code>-p 8096:8096</code></td><td>Open door number 8096 on your computer and lead it to Lander.</td></tr>
+    <tr><td><code>-p 7359:7359/udp</code></td><td>Lets apps ask "is there a server here?" so they can find Lander by themselves. If yours doesn't, type the address instead (Part 5).</td></tr>
     <tr><td><code>-v lander-data:/data</code></td><td>Keep Lander's settings in the storage drawer called lander-data.</td></tr>
     <tr><td><code>ghcr.io/sicknett/lander:latest</code></td><td>Which program to download: the newest Lander.</td></tr>
   </table>
@@ -311,6 +312,7 @@ Status: Downloaded newer image for ghcr.io/sicknett/lander:latest
     restart: unless-stopped
     ports:
       - "8096:8096"
+      - "7359:7359/udp"
     volumes:
       - lander-data:/data
 
@@ -637,7 +639,7 @@ Every device signed in as admin signs in again with it.</span></pre></div>
   <table class="ref">
     <tr><th>Task</th><th>Command or place</th></tr>
     <tr><td>Check Docker</td><td><code>docker --version</code></td></tr>
-    <tr><td>Start Lander</td><td><code>docker run -d --name lander --restart unless-stopped -p 8096:8096 -v lander-data:/data ghcr.io/sicknett/lander:latest</code></td></tr>
+    <tr><td>Start Lander</td><td><code>docker run -d --name lander --restart unless-stopped -p 8096:8096 -p 7359:7359/udp -v lander-data:/data ghcr.io/sicknett/lander:latest</code></td></tr>
     <tr><td>Admin page, on the same computer</td><td><code>http://localhost:8096</code></td></tr>
     <tr><td>Address for TV and phone</td><td><code>http://</code> + your computer's address + <code>:8096</code></td></tr>
     <tr><td>Find the address</td><td>Mac: <code>ipconfig getifaddr en0</code> &nbsp; Windows: <code>ipconfig</code> &nbsp; Linux: <code>hostname -I</code></td></tr>

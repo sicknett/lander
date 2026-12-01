@@ -341,7 +341,9 @@ extension Lander {
         if !providerRefs.isEmpty {
             // A title looked up by its IMDb, TMDB or TVDB id: any title the addons can describe,
             // whether or not a library lists it.
+            let started = Date()
             base = await catalog.lookup(providerRefs, kinds: include ?? [.movie, .series])
+            log.debug("lookup \(providerRefs.map { "\($0.provider.rawValue).\($0.value)" }.joined(separator: ",")) (\((include ?? []).map(\.rawValue).joined(separator: ","))): \(base.map(\.name)) in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
             keepOrder = true
         } else if r.q("anyProviderIdEquals") != nil {
             base = []
@@ -378,6 +380,7 @@ extension Lander {
                 base = []
             }
         } else if let term {
+            log.debug("search \"\(term)\" (\((include ?? []).map(\.rawValue).joined(separator: ",")))")
             let kinds = include ?? [.movie, .series]
             base = await catalog.search(term, kinds: kinds.intersection([.movie, .series]).isEmpty ? [.movie, .series] : kinds.intersection([.movie, .series]),
                                         limit: max(r.int("limit") ?? 50, 50))

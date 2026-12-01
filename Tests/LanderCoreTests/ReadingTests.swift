@@ -48,7 +48,7 @@ final class ReadingTests: XCTestCase {
     }
 
     func testMatroskaTracksAreRead() throws {
-        let path = "/Users/hunter/Documents/rove/apple/Rove/build/work/media/test.mkv"
+        let path = "/Users/hunter/Documents/rove-apple/Rove/build/work/media/test.mkv"
         guard let handle = FileHandle(forReadingAtPath: path) else { throw XCTSkip("the test video is not on this machine") }
         let head = handle.readData(ofLength: 768 * 1024)
         let probe = try XCTUnwrap(MatroskaProbe.read(head))

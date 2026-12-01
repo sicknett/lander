@@ -76,9 +76,11 @@ You need [Docker](https://docs.docker.com/get-started/get-docker/). The image is
 
 ```sh
 docker run -d --name lander --restart unless-stopped \
-  -p 8096:8096 -v lander-data:/data \
+  -p 8096:8096 -p 7359:7359/udp -v lander-data:/data \
   ghcr.io/sicknett/lander:latest
 ```
+
+Port 7359/udp answers Jellyfin's local network discovery, so apps can find Lander without an address. Apps usually ask with a broadcast, which Docker's bridge network does not pass on: on Linux or a NAS, run with `--network host` (instead of the `-p` options) for discovery to reach Lander, and inside Docker set `LANDER_PUBLIC_URL` so Lander can tell apps an address they can reach.
 
 ### Docker Compose
 
@@ -92,6 +94,7 @@ services:
     restart: unless-stopped
     ports:
       - "8096:8096"
+      - "7359:7359/udp"
     volumes:
       - lander-data:/data
 volumes:
@@ -139,6 +142,7 @@ Most settings live in the admin page. The rest come from environment variables (
 | `LANDER_DATA` | `/data` in the image, `./data` otherwise | Folder for Lander's database (`lander.sqlite`). |
 | `LANDER_SERVER_NAME` | `Lander` | Name apps show for this server. A name saved in the admin page is used first. |
 | `LANDER_PUBLIC_URL` | none | Address apps should use, for example `http://192.168.1.20:8096` or `https://lander.example.com`. Shown in the admin page and given to apps. |
+| `LANDER_DISCOVERY_PORT` | `7359` | UDP port for Jellyfin's local network discovery (apps find Lander by asking "Who is JellyfinServer?"). `off` turns it off. |
 | `LANDER_TMDB_KEY` | none | A TMDB v3 key or v4 read token. A key saved in the admin page is used first. |
 | `LANDER_REFRESH_HOURS` | `6` | How often every library is read again in the background (at least every 10 minutes). |
 | `LANDER_LOG_LEVEL` | `info` | `debug`, `info`, `warning` or `error`. |
@@ -150,13 +154,13 @@ Most settings live in the admin page. The rest come from environment variables (
 ### Command line
 
 ```text
-lander [--port <n>] [--host <address>] [--data <folder>]
+lander [--port <n>] [--host <address>] [--data <folder>] [--discovery-port <n>] [--no-discovery]
 lander reset-password <user> [new password]
 lander users
 lander --help
 ```
 
-`--port`, `--host` and `--data` take precedence over the environment variables above. In Docker, run the commands with `docker exec lander lander …`.
+`--port`, `--host`, `--data` and `--discovery-port` take precedence over the environment variables above. In Docker, run the commands with `docker exec lander lander …`.
 
 ### In the admin page
 

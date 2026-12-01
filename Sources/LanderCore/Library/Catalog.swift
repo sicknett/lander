@@ -316,6 +316,12 @@ public actor Catalog {
         }
     }
 
+    /// Starts reading a title's full details without waiting for them.
+    func startDetails(_ id: String) {
+        guard detailing[id] == nil else { return }
+        detailing[id] = Task { await self.readDetails(id) }
+    }
+
     private func readDetails(_ id: String) async {
         defer { detailing[id] = nil }
         guard var t = titles[id] else { return }
@@ -566,12 +572,20 @@ public actor Catalog {
                 for kind in kinds {
                     let key = "\(kind.rawValue):\(ref.provider.rawValue):\(ref.value)"
                     if let when = misses[key], Date().timeIntervalSince(when) < 600 { continue }
-                    let task = lookups[key] ?? Task { await self.make(ref, kind) }
-                    lookups[key] = task
-                    group.addTask {
-                        let id = await task.value
+                    let task = lookups[key] ?? Task {
+                        let id = await self.make(ref, kind)
                         await self.lookupDone(key, id)
-                        return id.map { [(at, $0)] } ?? []
+                        return id
+                    }
+                    lookups[key] = task
+                    let budget = lookupBudget
+                    group.addTask {
+                        if let answer = await Self.value(of: task, within: budget) { return answer.map { [(at, $0)] } ?? [] }
+                        // The metadata addons are slow: an IMDb id is answered now with a title
+                        // made from the id alone (sources are found by that id anyway), and its
+                        // details fill in when the addons answer.
+                        guard ref.provider == .imdb else { return [] }
+                        return [(at, await self.stub(ref.value, kind))]
                     }
                 }
             }
@@ -580,6 +594,37 @@ public actor Catalog {
         found.sort { $0.0 < $1.0 }
         var seen = Set<String>()
         return found.map(\.1).filter { seen.insert($0).inserted }.compactMap { titles[$0] }
+    }
+
+    /// How long a lookup waits for the metadata addons before answering from the id alone. Apps
+    /// give a lookup a few seconds (ROVE six), and a slow addon must not make a title unplayable.
+    public var lookupBudget: TimeInterval = 2.5
+
+    public func setLookupBudget(_ seconds: TimeInterval) { lookupBudget = seconds }
+
+    /// The task's answer if it comes within `seconds`; nil (not `.some(nil)`) when it does not.
+    /// The task itself goes on either way.
+    static func value(of task: Task<String?, Never>, within seconds: TimeInterval) async -> String?? {
+        let first = FirstAnswer()
+        return await withCheckedContinuation { (c: CheckedContinuation<String??, Never>) in
+            first.set(c)
+            Task { first.give(.some(await task.value)) }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                first.give(nil)
+            }
+        }
+    }
+
+    /// A film or show known only by its IMDb id for now.
+    private func stub(_ imdb: String, _ kind: ItemKind) -> String {
+        let key = kind == .movie ? Title.movieKey(imdb) : Title.seriesKey(imdb)
+        if let known = title(key: key) { return known.id }
+        var t = Title(key: key, kind: kind, contentId: imdb, name: imdb)
+        t.imdb = imdb
+        put([t])
+        log.info("\(imdb) answered from its id while its addons are slow")
+        return t.id
     }
 
     private func lookupDone(_ key: String, _ id: String?) {
@@ -635,7 +680,9 @@ public actor Catalog {
             if let tmdbId, t.tmdb == nil { t.tmdb = tmdbId }
             put([t])
             log.info("found \(t.name) on demand (\(ref.provider.rawValue))")
-            await ensureDetails(t.id)
+            // Answered at once; the full details (a show's episodes) are read behind it, and
+            // whatever asks for them next waits for that read.
+            startDetails(t.id)
             return t.id
         }
         // No addon knows it: TMDB alone, when there is a key.
@@ -651,7 +698,7 @@ public actor Catalog {
         if ref.provider == .tvdb, let n = Int(ref.value) { t.tvdb = n }
         put([t])
         log.info("found \(t.name) on demand from TMDB (\(ref.provider.rawValue))")
-        await ensureDetails(t.id)
+        startDetails(t.id)
         return t.id
     }
 
@@ -738,5 +785,25 @@ public actor Catalog {
     public func counts() -> (titles: Int, episodes: Int) {
         let seasons = titles.values.filter { $0.kind == .season }.map(\.id)
         return (titles.values.filter { $0.kind == .movie || $0.kind == .series }.count, seasons.reduce(0) { $0 + (children[$1]?.count ?? 0) })
+    }
+}
+
+/// Hands on whichever of two answers comes first, once.
+private final class FirstAnswer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<String??, Never>?
+
+    func set(_ c: CheckedContinuation<String??, Never>) {
+        lock.lock()
+        continuation = c
+        lock.unlock()
+    }
+
+    func give(_ value: String??) {
+        lock.lock()
+        let c = continuation
+        continuation = nil
+        lock.unlock()
+        c?.resume(returning: value)
     }
 }

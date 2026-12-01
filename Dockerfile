@@ -28,6 +28,6 @@ COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 ENV LANDER_DATA=/data \
     LANDER_PORT=8096 \
     LANDER_HOST=0.0.0.0
-EXPOSE 8096
+EXPOSE 8096 7359/udp
 VOLUME ["/data"]
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]

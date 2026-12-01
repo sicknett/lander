@@ -11,6 +11,11 @@ services:
     ports:
       # Every device at home can reach Lander on port 8096.
       - "8096:8096"
+      # Jellyfin's discovery, so apps can find Lander by themselves. Apps usually ask with a
+      # broadcast, which Docker's own network does not pass on: on a Linux computer or NAS,
+      # replace this ports section with `network_mode: host` for apps to find Lander, or set
+      # LANDER_PUBLIC_URL below so Lander can give apps the right address.
+      - "7359:7359/udp"
       # Behind a reverse proxy (Caddy, nginx) on the same machine, answer on this machine only:
       # - "127.0.0.1:8096:8096"
     environment:
@@ -18,6 +23,8 @@ services:
       # The address shown in the admin page for connecting apps, e.g. http://192.168.1.20:8096
       # or https://lander.example.com. Without it the page explains how to find it.
       # LANDER_PUBLIC_URL: ""
+      # The UDP port for discovery ("off" turns it off).
+      # LANDER_DISCOVERY_PORT: "7359"
       # A TMDB key can be set here or in the admin page (the admin page's is used first).
       # LANDER_TMDB_KEY: ""
       # Forgot the admin password? Set a new one here, start once, then remove these lines.
