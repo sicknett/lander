@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">Lander</title>
+  <g transform="translate(0 -6)">
+    <g fill="none" stroke="#1f9d74" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+      <!-- the craft: a dome with a flat underside -->
+      <path d="M38 70 V54 A26 26 0 0 1 90 54 V70 Z"/>
+      <!-- legs and feet -->
+      <path d="M45 70 L30 95 M83 70 L98 95"/>
+      <path d="M22 95 H38 M90 95 H106"/>
+      <!-- the pad -->
+      <path d="M14 112 H114"/>
+    </g>
+    <!-- a play mark in the window -->
+    <path d="M57 42 V62 L74 52 Z" fill="#1f9d74" stroke="#1f9d74" stroke-width="3" stroke-linejoin="round"/>
+  </g>
+</svg>

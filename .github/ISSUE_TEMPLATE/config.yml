@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/sicknett/lander/security/advisories/new
+    about: Please report security problems privately, never in a public issue.
+  - name: Install guide (PDF)
+    url: https://github.com/sicknett/lander/blob/main/docs/Lander-Install-Guide.pdf
+    about: Step-by-step installation and troubleshooting for Mac, Windows, Linux and NAS.
+  - name: README and FAQ
+    url: https://github.com/sicknett/lander#faq
+    about: Answers to common questions, configuration and updating.

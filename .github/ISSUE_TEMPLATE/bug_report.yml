@@ -1,0 +1,107 @@
+name: Bug report
+description: Something in Lander does not work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug.
+
+        **Never post addon links** (anything ending in `manifest.json`, or stream and subtitle addresses), API keys, tokens or passwords. Addon links often contain keys. Name the addon instead.
+
+        Security problems do not belong here: see [SECURITY.md](https://github.com/sicknett/lander/blob/main/SECURITY.md).
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you start
+      options:
+        - label: I searched the existing issues and this has not been reported yet.
+          required: true
+        - label: I am running the newest image (`docker pull ghcr.io/sicknett/lander:latest`, then recreate the container).
+          required: true
+        - label: I removed addon links, keys, tokens and passwords from everything I post below.
+          required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+      placeholder: |
+        I opened a film in Infuse and pressed Play. I expected it to start; instead the app showed "playback failed".
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Add a library from the "Popular · Films" catalogue
+        2. Open any film in the app
+        3. Press Play
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Lander version
+      description: At the bottom of the Server section of the admin page, or in the line `Lander … answering on` in `docker logs lander`.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run Lander?
+      options:
+        - docker run
+        - Docker Compose
+        - A NAS app (Synology, QNAP, Unraid, TrueNAS)
+        - Something else (say below)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Processor
+      options:
+        - Intel or AMD (amd64)
+        - ARM (arm64), for example an Apple-chip Mac or a Raspberry Pi
+        - Not sure
+    validations:
+      required: true
+
+  - type: input
+    id: app
+    attributes:
+      label: App and device
+      description: The app you connect with, its version, and the device.
+      placeholder: "Infuse 8.1 on Apple TV 4K"
+    validations:
+      required: true
+
+  - type: input
+    id: addon
+    attributes:
+      label: Addon involved (name only)
+      description: The addon's name, never its link.
+      placeholder: "Cinemeta"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Output of `docker logs --tail 200 lander` from around the time of the problem. For more detail, set `LANDER_LOG_LEVEL=debug`, recreate the container and make the problem happen again. Check it for addon links, keys and personal addresses before posting.
+      render: text
+
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: Screenshots, a reverse proxy in front of Lander, settings you changed, and so on.

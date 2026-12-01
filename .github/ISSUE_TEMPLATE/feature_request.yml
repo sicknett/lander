@@ -1,0 +1,63 @@
+name: Feature request
+description: Suggest an idea or an improvement for Lander.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Please check the [Roadmap](https://github.com/sicknett/lander#roadmap) and the existing issues first; if it is already there, add your thoughts to that issue instead.
+
+        **Never post addon links**, keys or tokens. Name the addon instead.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you start
+      options:
+        - label: I searched the existing issues and the roadmap, and this has not been suggested yet.
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe what you are trying to do and what gets in the way today.
+      placeholder: "When I ..., I have to ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would you like Lander to do?
+      description: Describe how you picture it working, from the admin page or from your app.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Sources and addons
+        - Libraries and catalogues
+        - Playback and source choice
+        - Compatibility with a Jellyfin app
+        - Admin page
+        - Users and accounts
+        - Installation, Docker or NAS
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you have considered
+      description: Other ways around the problem, or how other servers handle it.
+
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: Screenshots, examples or links (no addon links).

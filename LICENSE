@@ -1,0 +1,37 @@
+Lander
+Copyright (c) 2026 sicknett. All rights reserved.
+
+SOURCE AVAILABLE, NOT OPEN SOURCE
+
+This repository and everything in it (the source code, documentation, images and other
+files), together with the Docker images and release files published from it (the
+"Software"), are the property of the copyright holder.
+
+1. Permission to use. You may download, install and run the published Docker images and
+   release files of the Software, unmodified, for your own personal, non-commercial use.
+
+2. Viewing the source. The source code is published so that it can be read and reviewed.
+   Reading it does not grant any further rights.
+
+3. What is not permitted. Except as stated in section 1, no permission is granted to copy,
+   modify, adapt, translate, merge, publish, distribute, sublicense, sell, rent, host as a
+   service for others, or otherwise make available the Software or any part of it,
+   including the source code and images, or to create works derived from it, without
+   prior written permission from the copyright holder.
+
+4. Third-party components. Third-party components included in the Software remain under
+   their own licences, and nothing here limits the rights those licences give you in them.
+
+5. Your content and services. The Software comes with no content and no addons. You alone
+   are responsible for the addons, sources and services you connect to it, and for using
+   them lawfully.
+
+6. No warranty. The Software is provided "as is", without warranty of any kind, express or
+   implied, including but not limited to the warranties of merchantability, fitness for a
+   particular purpose and non-infringement. In no event shall the copyright holder be
+   liable for any claim, damages or other liability, whether in an action of contract,
+   tort or otherwise, arising from, out of or in connection with the Software or its use.
+
+7. Termination. These permissions end automatically if you break any of these terms.
+
+For permission beyond these terms, open an issue at https://github.com/sicknett/lander/issues.
