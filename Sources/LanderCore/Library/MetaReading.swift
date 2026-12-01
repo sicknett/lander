@@ -123,6 +123,7 @@ public enum MetaReading {
                 ep.seriesName = series.name
                 ep.seasonId = season.id
                 ep.imdb = series.imdb
+                ep.origin = series.origin
                 episodes.append(ep)
             }
             seasons.append(season)

@@ -159,6 +159,10 @@ extension Lander {
             try store.setSetting("cache_minutes", String(value))
             await resolver.configure(keepFor: value * 60)
         }
+        if let on = body["builtInMeta"] as? Bool {
+            try store.setSetting("builtin_meta", on ? nil : "off")
+            await catalog.setUseBuiltInMeta(on && config.builtInMeta)
+        }
         if let on = body["trailers"] as? Bool {
             try store.setSetting("trailers", on ? nil : "off")
             settings.trailers = on && config.trailers
@@ -223,10 +227,12 @@ extension Lander {
             "server": [
                 "name": serverName, "id": serverId, "version": LanderVersion.version, "jellyfinVersion": Self.jellyfinVersion, "port": config.port,
                 "tmdbKeySet": settings.tmdbKey != nil, "tmdbFromEnvironment": store.setting("tmdb_key") == nil && config.tmdbKey != nil,
+                "builtInMeta": await catalog.useBuiltInMeta, "builtInMetaFromEnvironmentOff": !config.builtInMeta,
                 "trailers": settings.trailers, "trailersFromEnvironmentOff": !config.trailers,
                 "waitSeconds": await resolver.waitBudget, "cacheMinutes": await resolver.keepFor / 60, "language": await tmdb.language,
             ] as [String: Any],
             "connect": connectInfo(),
+            "status": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(await status()))) ?? [:],
             "addons": addonList,
             "libraries": libraryList,
             "users": users,

@@ -36,7 +36,11 @@ extension Lander {
 
         switch method {
         case "GET":
-            if path.match("system/info") != nil { return .json(systemInfo(r, caller)) }
+            if path.match("system/info") != nil {
+                var info = systemInfo(r, caller)
+                info.landerStatus = await status()
+                return .json(info)
+            }
             if path.match("system/endpoint") != nil { return .object(["IsLocal": true, "IsInNetwork": true]) }
             if path.match("users/me") != nil { return .json(userDto(caller.user)) }
             if path.match("users") != nil {
@@ -178,6 +182,22 @@ extension Lander {
         #else
         return "X64"
         #endif
+    }
+
+    /// What Lander has to play with, and what is missing.
+    func status() async -> LanderStatus {
+        let addons = await catalog.addons().filter(\.enabled)
+        let streams = addons.contains { $0.provides(.stream) }
+        let libraries = !(await catalog.allLibraries()).isEmpty
+        let metadata = await catalog.hasMetadataSource()
+        var missing: [String] = []
+        if addons.isEmpty { missing.append("no addons are added") }
+        else if !streams { missing.append("no addon gives sources to play") }
+        if !libraries { missing.append("no library is chosen") }
+        if !metadata { missing.append("there is no metadata source (an addon, the built-in Cinemeta or a TMDB key)") }
+        let message = missing.isEmpty ? nil : "This server " + (streams ? "can play titles, but " : "has nothing to play yet: ") + missing.joined(separator: ", ") + "."
+        return LanderStatus(hasAddons: !addons.isEmpty, hasStreamAddons: streams, hasLibraries: libraries, hasMetadata: metadata,
+                            readyToPlay: streams, message: message)
     }
 
     func userDto(_ u: User) -> UserDto {

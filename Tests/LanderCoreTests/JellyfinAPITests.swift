@@ -14,6 +14,8 @@ final class JellyfinAPITests: XCTestCase {
         config.refreshInBackground = false
         config.adminUser = "admin"
         config.adminPassword = "secret"
+        // No network in these tests: the built-in Cinemeta stays off.
+        config.builtInMeta = false
         lander = try Lander(config: config, log: LanderLog(level: .error))
         await lander.start()
     }
@@ -283,8 +285,10 @@ final class JellyfinAPITests: XCTestCase {
         // understood: an empty answer, not the whole library.
         let wrongKind = json(await get("/Items", ["AnyProviderIdEquals": "imdb.tt0111161", "IncludeItemTypes": "Series"], token: token))
         XCTAssertEqual(wrongKind["TotalRecordCount"] as? Int, 0)
+        // With no metadata source at all, an IMDb id is still a title the stream addons can play.
         let unknown = json(await get("/Items", ["AnyProviderIdEquals": "imdb.tt9999999", "IncludeItemTypes": "Movie"], token: token))
-        XCTAssertEqual(unknown["TotalRecordCount"] as? Int, 0)
+        XCTAssertEqual(unknown["TotalRecordCount"] as? Int, 1)
+        XCTAssertEqual(((unknown["Items"] as? [[String: Any]])?.first?["ProviderIds"] as? [String: String])?["Imdb"], "tt9999999")
         let nonsense = json(await get("/Items", ["AnyProviderIdEquals": "trakt.1", "Recursive": "true"], token: token))
         XCTAssertEqual(nonsense["TotalRecordCount"] as? Int, 0)
     }
@@ -335,6 +339,12 @@ final class StubTests: XCTestCase {
         defer { try? FileManager.default.removeItem(atPath: folder) }
         var config = LanderConfig(dataDirectory: folder, port: 8096)
         config.refreshInBackground = false
+        config.builtInMeta = false
+        // A metadata source that cannot answer (nothing listens there): it knows no title.
+        let first = try Lander(config: config, log: LanderLog(level: .error))
+        try first.store.saveAddon(InstalledAddon(url: "http://127.0.0.1:9/manifest.json",
+                                                 manifest: Manifest(id: "meta", name: "Meta", types: ["movie", "series"], resources: [.name("meta")], catalogs: [], idPrefixes: ["tt"]),
+                                                 home: HomeAccess(addresses: ["127.0.0.1"], port: 9)))
         let lander = try Lander(config: config, log: LanderLog(level: .error))
         // No time at all for the addons: an IMDb id is answered from the id alone at once.
         await lander.catalog.setLookupBudget(0)

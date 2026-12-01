@@ -126,6 +126,8 @@ public struct LanderConfig: Sendable {
     public var refreshInBackground = true
     /// Trailers from IMDb (`LANDER_TRAILERS=off` turns them off; the dashboard can too).
     public var trailers = true
+    /// Cinemeta built in as the metadata source of last resort (`LANDER_BUILTIN_METADATA=off`).
+    public var builtInMeta = true
 
     public init(dataDirectory: String, port: Int) {
         self.dataDirectory = dataDirectory
@@ -232,6 +234,7 @@ public final class Lander: Sendable {
     /// Starts the background work: reading libraries now and then.
     public func start() async {
         await catalog.setRefreshEvery(config.refreshHours * 3600)
+        await catalog.setUseBuiltInMeta(config.builtInMeta && store.setting("builtin_meta") != "off")
         if let wait = store.setting("wait_seconds").flatMap(Double.init) { await resolver.configure(waitBudget: wait) }
         if let keep = store.setting("cache_minutes").flatMap(Double.init) { await resolver.configure(keepFor: keep * 60) }
         if let language = store.setting("language") { await tmdb.setLanguage(language) }

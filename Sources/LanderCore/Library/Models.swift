@@ -64,6 +64,9 @@ public struct Title: Codable, Sendable, Equatable {
     public var detailed: Double?
     /// When TMDB's details were last merged in.
     public var enriched: Double?
+    /// The addon whose catalogue listed it: asked for its details and sources even when its id
+    /// is one only that addon knows.
+    public var origin: String?
 
     public init(key: String, kind: ItemKind, contentId: String, name: String, added: Double = Date().timeIntervalSince1970) {
         self.id = StableID.make(key)

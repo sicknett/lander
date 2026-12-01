@@ -16,7 +16,8 @@ import NIOPosix
 // Environment: LANDER_PORT, LANDER_HOST, LANDER_DATA, LANDER_SERVER_NAME, LANDER_TMDB_KEY,
 // LANDER_ADMIN_USER and LANDER_ADMIN_PASSWORD (an admin made at the first start),
 // LANDER_RESET_ADMIN_PASSWORD and LANDER_RESET_ADMIN_USER (an admin's password set at start),
-// LANDER_PUBLIC_URL (the address shown for apps), LANDER_TRAILERS ("off": no trailers from IMDb), LANDER_DISCOVERY_PORT (UDP port for Jellyfin's
+// LANDER_PUBLIC_URL (the address shown for apps), LANDER_TRAILERS ("off": no trailers from IMDb), LANDER_BUILTIN_METADATA ("off": no built-in
+// Cinemeta), LANDER_DISCOVERY_PORT (UDP port for Jellyfin's
 // local network discovery, default 7359; "off" turns it off), LANDER_REFRESH_HOURS,
 // LANDER_LOG_LEVEL (debug, info, warning, error).
 
@@ -97,6 +98,7 @@ config.resetAdminPassword = environment["LANDER_RESET_ADMIN_PASSWORD"]
 config.resetAdminUser = environment["LANDER_RESET_ADMIN_USER"]
 config.publicURL = environment["LANDER_PUBLIC_URL"].flatMap { $0.isEmpty ? nil : $0 }
 config.trailers = !["off", "0", "false", "no"].contains((environment["LANDER_TRAILERS"] ?? "").lowercased())
+config.builtInMeta = !["off", "0", "false", "no"].contains((environment["LANDER_BUILTIN_METADATA"] ?? "").lowercased())
 if let hours = environment["LANDER_REFRESH_HOURS"].flatMap(Double.init) { config.refreshHours = hours }
 
 let level: LanderLog.Level = switch environment["LANDER_LOG_LEVEL"]?.lowercased() {

@@ -160,7 +160,7 @@ public actor StreamResolver {
     }
 
     private func ask(_ title: Title, key: String) async {
-        let streamAddons = await catalog.enabledAddons(.stream, type: title.addonType, id: title.contentId)
+        let streamAddons = await catalog.streamAddons(for: title)
         let subtitleAddons = await catalog.enabledAddons(.subtitles, type: title.addonType, id: title.contentId)
         let ranking = await catalog.addons().filter(\.enabled).map(\.id)
         guard var e = entries[key] else { return }

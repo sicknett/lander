@@ -122,7 +122,14 @@ async function load() {
 
 function render() {
   const s = state.server;
+  const st = state.status || {};
+  const problems = [];
+  if (!st.hasAddons) problems.push("No addons are added yet. Add a stream addon under Addons: without one there is nothing to play.");
+  else if (!st.hasStreamAddons) problems.push("None of your addons gives sources to play. Add a stream addon under Addons.");
+  if (!st.hasMetadata) problems.push("There is no metadata source: no metadata addon, the built-in Cinemeta is off and no TMDB key is set. Apps can still play titles by their IMDb id, but without names, pictures or episodes. Turn the built-in Cinemeta on under Server, or add a TMDB key.");
+  if (!st.hasLibraries) problems.push("No library is chosen. Apps can still find and play titles from their own pages, but their Lander rows stay empty. Choose catalogues under Addons to make libraries.");
   $("#app").innerHTML = `
+  ${problems.length ? `<section style="border-color:#7a5b16;background:#2a2312"><h2>${st.hasStreamAddons ? "Almost ready" : "Nothing to play yet"}</h2>${problems.map(p => `<p class="sub" style="color:#f0d9a0;margin:6px 0">${esc(p)}</p>`).join("")}</section>` : ""}
   <section><h2>Connect an app</h2>
     <p class="hint">In ROVE, Infuse, Swiftfin or any Jellyfin app, add a Jellyfin server at this address and sign in with a Lander user.</p>
     ${connectHTML()}</section>
@@ -154,6 +161,7 @@ function render() {
       <div><label>Keep found sources for (minutes)</label><input id="cache" type="number" min="1" max="1440" value="${Math.round(s.cacheMinutes)}"></div>
       <div><label>Metadata language</label><input id="lang" type="text" value="${esc(s.language)}"></div>
     </div>
+    <label><input type="checkbox" id="builtin" ${s.builtInMeta ? "checked" : ""} ${s.builtInMetaFromEnvironmentOff ? "disabled" : ""}> Use Cinemeta for names, pictures and episodes when no metadata addon is added${s.builtInMetaFromEnvironmentOff ? " (turned off with LANDER_BUILTIN_METADATA)" : ""}</label>
     <label><input type="checkbox" id="trailers" ${s.trailers ? "checked" : ""} ${s.trailersFromEnvironmentOff ? "disabled" : ""}> Trailers from IMDb${s.trailersFromEnvironmentOff ? " (turned off with LANDER_TRAILERS)" : ""}</label>
     <div class="row" style="margin-top:12px"><button class="primary" id="saveserver">Save</button>${s.tmdbKeySet && !s.tmdbFromEnvironment ? '<button id="cleartmdb">Remove TMDB key</button>' : ""}<span class="msg" id="servermsg"></span></div>
     <p class="sub" style="margin-top:12px">Lander ${esc(s.version)} · answers as Jellyfin ${esc(s.jellyfinVersion)} · port ${s.port}</p></section>
@@ -171,7 +179,7 @@ function render() {
   };
   $("#refresh").onclick = async () => { await call("POST", "/lander/api/refresh"); say($("#refmsg"), "Reading now; counts update in a minute.", true); };
   $("#saveserver").onclick = async () => {
-    const body = { serverName: $("#sname").value, waitSeconds: Number($("#wait").value), cacheMinutes: Number($("#cache").value), language: $("#lang").value, trailers: $("#trailers").checked };
+    const body = { serverName: $("#sname").value, waitSeconds: Number($("#wait").value), cacheMinutes: Number($("#cache").value), language: $("#lang").value, trailers: $("#trailers").checked, builtInMeta: $("#builtin").checked };
     if ($("#tmdb").value) body.tmdbKey = $("#tmdb").value;
     try { await call("POST", "/lander/api/settings", body); await load(); say($("#servermsg"), "Saved.", true); } catch (e) { say($("#servermsg"), e.message); }
   };

@@ -256,6 +256,20 @@ public struct SystemInfo: Codable, Sendable, Equatable {
     public var hasUpdateAvailable = false
     public var encoderLocation: String?
     public var systemArchitecture: String?
+    /// Lander's own: whether it has anything to play, and why not (apps that do not know it ignore it).
+    public var landerStatus: LanderStatus?
+}
+
+/// Whether a Lander is set up to play anything, for apps and the admin page.
+public struct LanderStatus: Codable, Sendable, Equatable {
+    public var hasAddons: Bool
+    public var hasStreamAddons: Bool
+    public var hasLibraries: Bool
+    public var hasMetadata: Bool
+    /// A stream addon is there: titles can be played (found by id even with no library).
+    public var readyToPlay: Bool
+    /// What is missing, in a sentence; nil when nothing is.
+    public var message: String?
 }
 
 public struct UserConfiguration: Codable, Sendable, Equatable {

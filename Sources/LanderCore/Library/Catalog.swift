@@ -82,6 +82,49 @@ public actor Catalog {
         installed.filter { $0.answers(resource, type: type, id: id) }
     }
 
+    /// Cinemeta, built in: the metadata source used when no installed addon describes a title, so
+    /// a Lander with only a stream addon still has names, pictures and episodes. Never stored.
+    public static let builtInMeta: InstalledAddon = {
+        let types = ["movie", "series"]
+        let manifest = Manifest(id: "com.linvo.cinemeta", name: "Cinemeta (built in)", types: types,
+                                resources: [.detailed(name: "meta", types: types, idPrefixes: ["tt"])], catalogs: [], idPrefixes: ["tt"])
+        return InstalledAddon(url: "https://v3-cinemeta.strem.io/manifest.json", manifest: manifest, enabled: true, position: Int.max)
+    }()
+
+    /// Whether the built-in metadata source may be used (the admin can turn it off).
+    public var useBuiltInMeta = true
+
+    public func setUseBuiltInMeta(_ on: Bool) { useBuiltInMeta = on }
+
+    /// The addons asked for a title's details: the installed ones that describe it, else the
+    /// built-in one.
+    public func metaAddons(type: String, id: String, origin: String? = nil) -> [InstalledAddon] {
+        var own = enabledAddons(.meta, type: type, id: id)
+        if let origin, let addon = installed.first(where: { $0.id == origin && $0.enabled && $0.provides(.meta) }), !own.contains(addon) {
+            own.insert(addon, at: 0)
+        }
+        if !own.isEmpty || !useBuiltInMeta { return own }
+        return Self.builtInMeta.answers(.meta, type: type, id: id) ? [Self.builtInMeta] : []
+    }
+
+    /// Whether anything at all can describe titles: a metadata addon, the built-in one, or TMDB.
+    public func hasMetadataSource() -> Bool {
+        // An addon counts only if it describes titles by their IMDb ids (one that describes only
+        // its own ids, as a debrid library does, cannot name a film from elsewhere).
+        useBuiltInMeta || tmdb.hasKey
+            || installed.contains { $0.answers(.meta, type: "movie", id: "tt0000001") || $0.answers(.meta, type: "series", id: "tt0000001") }
+    }
+
+    /// The addons asked for a title's sources: those whose stream resource covers its id, and
+    /// the addon whose catalogue listed it.
+    public func streamAddons(for t: Title) -> [InstalledAddon] {
+        var list = enabledAddons(.stream, type: t.addonType, id: t.contentId)
+        if let origin = t.origin, let addon = installed.first(where: { $0.id == origin && $0.enabled && $0.provides(.stream) }), !list.contains(addon) {
+            list.append(addon)
+        }
+        return list
+    }
+
     /// Adds the addon at `link`, or refreshes its manifest if it is already here.
     @discardableResult
     public func install(_ link: String) async throws -> InstalledAddon {
@@ -222,7 +265,10 @@ public actor Catalog {
     public func title(_ id: String) -> Title? {
         let id = StableID.normalise(id)
         if let t = titles[id] { return t }
-        if let stub = stubs[id], Date().timeIntervalSince(stub.made) < Self.stubLife { return stub.title }
+        if let stub = stubs[id], Date().timeIntervalSince(stub.made) < Self.stubLife {
+            stubs[id]?.made = Date()
+            return stub.title
+        }
         for show in cacheOrder.reversed() { if let t = episodeCache[show]?[id] { return t } }
         // An episode: read it, and its show's other episodes with it (the next is often wanted).
         guard let t = store.title(id: id), t.kind == .episode, let show = t.seriesId else { return nil }
@@ -347,7 +393,7 @@ public actor Catalog {
     private func readDetails(_ id: String) async {
         defer { detailing[id] = nil }
         guard var t = titles[id] else { return }
-        let metaAddons = enabledAddons(.meta, type: t.addonType, id: t.contentId)
+        let metaAddons = metaAddons(type: t.addonType, id: t.contentId, origin: t.origin)
         var meta: Meta?
         do {
             meta = try await addonClient.meta(type: t.addonType, id: t.contentId, from: metaAddons)
@@ -507,6 +553,7 @@ public actor Catalog {
             if meta.type.isEmpty { meta.type = lib.type }
             let probe = MetaReading.merge(meta, into: nil, full: false)
             var t = MetaReading.merge(meta, into: titles[probe.id], full: false)
+            if t.origin == nil { t.origin = lib.addonId }
             // New titles are dated in catalogue order, so "recently added" lists them as the
             // catalogue does (its first entry newest).
             if titles[probe.id] == nil { t.added = now - Double(i) * 0.001 }
@@ -588,9 +635,10 @@ public actor Catalog {
         var found: [(Int, String)] = []
         await withTaskGroup(of: [(Int, String)].self) { group in
             for (at, ref) in refs.enumerated() {
-                // Known as one kind: that is what it is, whatever else was asked.
-                let already = kinds.compactMap { known(ref, $0) }
-                if !already.isEmpty { found += already.map { (at, $0.id) }; continue }
+                // Known as one kind: that is what it is, whatever else was asked (a film asked for
+                // as a show is not made into one).
+                let already = [ItemKind.movie, .series].compactMap { known(ref, $0) }
+                if !already.isEmpty { found += already.filter { kinds.contains($0.kind) }.map { (at, $0.id) }; continue }
                 for kind in kinds {
                     let key = "\(kind.rawValue):\(ref.provider.rawValue):\(ref.value)"
                     if let when = misses[key], Date().timeIntervalSince(when) < 600 { continue }
@@ -651,7 +699,7 @@ public actor Catalog {
     }
 
     private var stubs: [String: Stub] = [:]
-    static let stubLife: TimeInterval = 600
+    static let stubLife: TimeInterval = 3 * 3600
     static let mostStubs = 500
 
     /// A film or show known only by its IMDb id for now; nil when too many are waiting already.
@@ -667,6 +715,21 @@ public actor Catalog {
         t.imdb = imdb
         stubs[t.id] = Stub(title: t, made: now, task: task)
         log.info("\(imdb) answered from its id while its addons are slow")
+        return t.id
+    }
+
+    /// A title made from an IMDb id alone, when no metadata source exists: kept in memory (as the
+    /// stand-ins are) and kept alive while it is used, never written to the catalogue.
+    private func idOnly(_ imdb: String, _ kind: ItemKind) -> String {
+        let key = kind == .movie ? Title.movieKey(imdb) : Title.seriesKey(imdb)
+        var t = Title(key: key, kind: kind, contentId: imdb, name: imdb)
+        t.imdb = imdb
+        let done = Task<String?, Never> { t.id }
+        let now = Date()
+        if stubs.count >= Self.mostStubs { stubs = stubs.filter { now.timeIntervalSince($0.value.made) < Self.stubLife } }
+        if stubs.count >= Self.mostStubs, let oldest = stubs.min(by: { $0.value.made < $1.value.made })?.key { stubs[oldest] = nil }
+        stubs[t.id] = Stub(title: t, made: now, task: done)
+        log.info("\(imdb) answered from its id alone: no metadata source is set up")
         return t.id
     }
 
@@ -724,7 +787,7 @@ public actor Catalog {
         // The id addons are asked with: IMDb when known, else the provider's own form.
         let contentId = imdb ?? "\(ref.provider.rawValue):\(ref.value)"
         var meta: Meta?
-        let addons = enabledAddons(.meta, type: type, id: contentId)
+        let addons = metaAddons(type: type, id: contentId)
         if !addons.isEmpty { meta = try? await addonClient.meta(type: type, id: contentId, from: addons) }
         // Some addons answer a film's request for a show's id (and the other way round) with the
         // same entry: a show is what has seasons.
@@ -743,7 +806,12 @@ public actor Catalog {
             return t.id
         }
         // No addon knows it: TMDB alone, when there is a key.
-        guard tmdb.hasKey else { return nil }
+        guard tmdb.hasKey else {
+            // Nothing at all can describe titles (only stream addons): an IMDb id is still a title
+            // the stream addons can play, so it is answered from the id alone.
+            if ref.provider == .imdb, !hasMetadataSource() { return idOnly(ref.value, kind) }
+            return nil
+        }
         if tmdbId == nil, let imdb { tmdbId = try? await tmdb.find(imdb: imdb, kind: tmdbKind) }
         guard let id = tmdbId else { return nil }
         if details == nil { details = try? await tmdb.details(tmdbKind, id) }
@@ -776,22 +844,23 @@ public actor Catalog {
             addon.manifest.catalogs.filter { $0.canSearch && kinds.contains($0.type == "series" ? .series : .movie) }.map { (addon, $0) }
         }
         let client = addonClient
-        let found = await withTaskGroup(of: (Int, [Meta]).self) { group in
+        let found = await withTaskGroup(of: (Int, [Meta], String).self) { group in
             for (i, pair) in searchable.enumerated() {
                 group.addTask {
                     let metas = (try? await client.catalog(pair.0, type: pair.1.type, id: pair.1.id, extra: [("search", term)])) ?? []
-                    return (i, metas.map { var m = $0; if m.type.isEmpty { m.type = pair.1.type }; return m })
+                    return (i, metas.map { var m = $0; if m.type.isEmpty { m.type = pair.1.type }; return m }, pair.0.id)
                 }
             }
-            var all: [(Int, [Meta])] = []
+            var all: [(Int, [Meta], String)] = []
             for await answer in group { all.append(answer) }
-            return all.sorted { $0.0 < $1.0 }.flatMap(\.1)
+            return all.sorted { $0.0 < $1.0 }.flatMap { a in a.1.map { ($0, a.2) } }
         }
         var fresh: [Title] = []
-        for meta in found {
+        for (meta, addonId) in found {
             let probe = MetaReading.merge(meta, into: nil, full: false)
             guard seen.insert(probe.id).inserted else { continue }
-            let t = MetaReading.merge(meta, into: titles[probe.id], full: false)
+            var t = MetaReading.merge(meta, into: titles[probe.id], full: false)
+            if t.origin == nil { t.origin = addonId }
             fresh.append(t)
         }
         put(fresh)

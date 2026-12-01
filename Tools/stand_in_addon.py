@@ -14,6 +14,9 @@ Options:
     --delay SECONDS       answer source requests this much later (a slow addon)
     --fail                answer source requests with an error (an addon that is down)
     --id / --name         run a second copy as a different addon
+    --debrid-library      look like a debrid "library" addon (AIOStreams with TorBox): sources by
+                          IMDb id, plus a catalogue of its own items whose ids only it knows,
+                          with meta for those ids only
     --meta-delay SECONDS  also answer meta requests (a made-up title for any IMDb id), this much
                           later (a slow metadata addon)
     --subtitle-url URL    offer this subtitle address instead of its own (for checking what
@@ -54,6 +57,7 @@ def main():
     p.add_argument("--subtitle-url", default="")
     p.add_argument("--serve-file", default="")
     p.add_argument("--meta-delay", type=float, default=-1)
+    p.add_argument("--debrid-library", action="store_true")
     args = p.parse_args()
 
     headers = {}
@@ -68,6 +72,16 @@ def main():
         "description": "Test sources that all play one file. For checking only.",
         "resources": resources, "types": ["movie", "series"], "idPrefixes": ["tt"], "catalogs": [],
     }
+    LIB = "aiostreams::library.torbox"
+    if args.debrid_library:
+        manifest["idPrefixes"] = ["tt", "imdb", "tmdb", "tvdb", "kitsu", "mal"]
+        manifest["resources"] = [
+            {"name": "stream", "types": ["movie", "series"], "idPrefixes": ["tt", "imdb", "tmdb", "tvdb", "kitsu", "mal"]},
+            {"name": "catalog", "types": ["movie"]},
+            {"name": "meta", "types": ["movie", "series"], "idPrefixes": [LIB]},
+            "subtitles",
+        ]
+        manifest["catalogs"] = [{"type": "movie", "id": LIB, "name": "TorBox · library", "extra": [{"name": "skip"}]}]
 
     def source(label, release, size, group):
         hints = {"filename": release + ".mkv", "bingeGroup": f"{args.id}|{group}"}
@@ -90,6 +104,12 @@ def main():
             path = unquote(self.path.split("?")[0])
             if path == "/manifest.json":
                 return self.answer(manifest)
+            if args.debrid_library and path.startswith("/catalog/movie/" + LIB):
+                return self.answer({"metas": [{"id": f"{LIB}:item{n}", "type": "movie", "name": f"My download {n}",
+                                               "poster": "https://images.metahub.space/poster/small/tt0133093/img"} for n in range(1, 4)]})
+            if args.debrid_library and path.startswith("/meta/") and LIB in path:
+                ident = path[len("/meta/movie/"):].removesuffix(".json")
+                return self.answer({"meta": {"id": ident, "type": "movie", "name": "My download " + ident[-1], "description": "A file in the debrid library."}})
             if path.startswith("/meta/") and args.meta_delay >= 0:
                 time.sleep(args.meta_delay)
                 kind, ident = path[len("/meta/"):].removesuffix(".json").split("/", 1)
