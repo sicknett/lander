@@ -1,0 +1,31 @@
+# Lander behind Caddy on the same machine. Caddy answers on 80/443 and passes requests to
+# Lander on 127.0.0.1:8096, for example with this in the Caddyfile:
+#
+#   lander.example.com {
+#       reverse_proxy 127.0.0.1:8096
+#   }
+#
+# Then open https://lander.example.com/web/ to make the admin account, add addons and choose
+# libraries, and add https://lander.example.com as a Jellyfin server in ROVE, Infuse or Swiftfin.
+
+services:
+  lander:
+    image: ghcr.io/sicknett/lander:latest
+    container_name: lander
+    restart: unless-stopped
+    ports:
+      # Only this machine can reach it directly; everyone else comes through Caddy.
+      - "127.0.0.1:8096:8096"
+    environment:
+      LANDER_SERVER_NAME: "Lander"
+      # A TMDB key can be set here or in the dashboard (the dashboard's is used first).
+      # LANDER_TMDB_KEY: ""
+      # An admin made at the first start, instead of making one in the dashboard.
+      # LANDER_ADMIN_USER: ""
+      # LANDER_ADMIN_PASSWORD: ""
+      # How often libraries are read again from their addons, in hours.
+      LANDER_REFRESH_HOURS: "6"
+      LANDER_LOG_LEVEL: "info"
+    volumes:
+      - ./lander-data:/data
+    mem_limit: 256m

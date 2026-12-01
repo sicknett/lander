@@ -1,0 +1,126 @@
+import Foundation
+import Hummingbird
+import LanderCore
+import NIOCore
+
+// Lander's command line: where its data lives and which port it answers on. Everything can
+// also come from the environment, which is how Docker sets it.
+//
+//   lander [--port 8096] [--host 0.0.0.0] [--data ./data]
+//
+// Environment: LANDER_PORT, LANDER_HOST, LANDER_DATA, LANDER_SERVER_NAME, LANDER_TMDB_KEY,
+// LANDER_ADMIN_USER and LANDER_ADMIN_PASSWORD (an admin made at the first start),
+// LANDER_REFRESH_HOURS, LANDER_LOG_LEVEL (debug, info, warning, error).
+
+let environment = ProcessInfo.processInfo.environment
+let arguments = Array(CommandLine.arguments.dropFirst())
+
+func option(_ name: String, in arguments: [String] = arguments) -> String? {
+    guard let at = arguments.firstIndex(of: name), at + 1 < arguments.count else { return nil }
+    return arguments[at + 1]
+}
+
+/// Header names, reached through the fields type Hummingbird exports.
+typealias FieldName = HTTPFields.Element.Name
+
+if arguments.contains("--help") || arguments.contains("-h") {
+    print("""
+    lander: a media server that speaks the Jellyfin API and plays from addons.
+
+      --port <n>     port to answer on (default 8096, or LANDER_PORT)
+      --host <addr>  address to listen on (default 0.0.0.0, or LANDER_HOST)
+      --data <dir>   where the database lives (default ./data, or LANDER_DATA)
+
+    Open http://<host>:<port>/web/ to set it up.
+    """)
+    exit(0)
+}
+
+let port = option("--port").flatMap(Int.init) ?? environment["LANDER_PORT"].flatMap(Int.init) ?? 8096
+let host = option("--host") ?? environment["LANDER_HOST"] ?? "0.0.0.0"
+let data = option("--data") ?? environment["LANDER_DATA"] ?? "./data"
+
+var config = LanderConfig(dataDirectory: data, port: port)
+config.serverName = environment["LANDER_SERVER_NAME"]
+config.tmdbKey = environment["LANDER_TMDB_KEY"].flatMap { $0.isEmpty ? nil : $0 }
+config.adminUser = environment["LANDER_ADMIN_USER"]
+config.adminPassword = environment["LANDER_ADMIN_PASSWORD"]
+if let hours = environment["LANDER_REFRESH_HOURS"].flatMap(Double.init) { config.refreshHours = hours }
+
+let level: LanderLog.Level = switch environment["LANDER_LOG_LEVEL"]?.lowercased() {
+case "debug": .debug
+case "warning": .warning
+case "error": .error
+default: .info
+}
+let log = LanderLog(level: level)
+
+let lander: Lander
+do {
+    lander = try Lander(config: config, log: log)
+} catch {
+    log.error("Lander could not start: \(error)")
+    exit(1)
+}
+await lander.start()
+
+/// Turns Hummingbird's requests into Lander's and back. Request lines are logged without their
+/// query strings, which can carry tokens.
+let responder = CallbackResponder<BasicRequestContext> { request, context in
+    let started = Date()
+    var query: [String: String] = [:]
+    for (k, v) in request.uri.queryParameters {
+        let key = String(k).lowercased()
+        if query[key] == nil { query[key] = String(v).removingPercentEncoding ?? String(v) }
+    }
+    var headers: [String: String] = [:]
+    for field in request.headers { headers[field.name.canonicalName] = field.value }
+    // HTTP/1.1's Host header arrives as the request's authority.
+    if headers["host"] == nil, let authority = request.head.authority { headers["host"] = authority }
+    var body = Data()
+    if request.method == .post || request.method == .put || request.method == .delete {
+        let buffer = try await request.body.collect(upTo: 4 << 20)
+        body = Data(buffer.readableBytesView)
+    }
+    let api = APIRequest(method: request.method.rawValue, path: request.uri.path, query: query, headers: headers, body: body)
+    let answer = await lander.handle(api)
+
+    var fields = HTTPFields()
+    for (k, v) in answer.headers {
+        if let name = FieldName(k) { fields[name] = v }
+    }
+    let status = HTTPResponse.Status(code: answer.status)
+    let ms = Int(Date().timeIntervalSince(started) * 1000)
+    if !request.uri.path.lowercased().contains("/images/") || answer.status >= 400 {
+        log.debug("\(request.method.rawValue) \(request.uri.path) \(answer.status) \(ms) ms")
+    }
+    let isHead = request.method == .head
+    switch answer.body {
+    case .empty:
+        return Response(status: status, headers: fields)
+    case .data(let data):
+        if fields[.contentLength] == nil { fields[.contentLength] = String(data.count) }
+        return Response(status: status, headers: fields, body: isHead ? ResponseBody() : ResponseBody(byteBuffer: ByteBuffer(bytes: data)))
+    case .proxy(let stream):
+        let body = ResponseBody { writer in
+            do {
+                while let chunk = try await stream.next() {
+                    try await writer.write(ByteBuffer(bytes: chunk))
+                }
+                try await writer.finish(nil)
+            } catch {
+                // The player went away (it seeks by closing and asking again): stop fetching.
+                stream.cancel()
+                throw error
+            }
+        }
+        return Response(status: status, headers: fields, body: body)
+    }
+}
+
+let app = Application(
+    responder: responder,
+    configuration: .init(address: .hostname(host, port: port), serverName: "Lander")
+)
+log.info("Lander \(LanderVersion.version) answering on \(host):\(port), data in \(data)")
+try await app.runService()

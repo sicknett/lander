@@ -1,0 +1,9 @@
+.build/
+.work/
+.swiftpm/
+/data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.DS_Store
+lander-data/

@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""A stand-in stream addon for checking Lander without a real one.
+
+It answers the addon protocol for any film or episode with sources that all play one file you
+serve yourself (several qualities, each its own binge group, plus one torrent that Lander must
+leave out), and one subtitle. It lists no catalogues: use a metadata addon such as Cinemeta for
+those.
+
+    python3 Tools/stand_in_addon.py --video http://127.0.0.1:8791/test.mkv --port 8792
+
+Options:
+    --agent / --referer   ask the player to send these headers (Lander then passes the file
+                          through instead of redirecting)
+    --delay SECONDS       answer source requests this much later (a slow addon)
+    --fail                answer source requests with an error (an addon that is down)
+    --id / --name         run a second copy as a different addon
+"""
+import argparse
+import json
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import unquote
+
+QUALITIES = [
+    # (label, release text, size, group)
+    ("4K DV", "Test.Film.2160p.BluRay.REMUX.DV.HDR10.HEVC.TrueHD.Atmos.7.1", "62.5 GB", "4k-remux"),
+    ("4K HDR", "Test.Film.2160p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos", "18.2 GB", "4k-web"),
+    ("1080p", "Test.Film.1080p.BluRay.x264.DTS-HD.MA.5.1", "14.1 GB", "1080-bluray"),
+    ("720p", "Test.Film.720p.WEB.H264.AAC.2.0", "1.4 GB", "720-web"),
+]
+
+
+def main():
+    p = argparse.ArgumentParser(description="A stand-in stream addon for checking Lander.")
+    p.add_argument("--video", required=True)
+    p.add_argument("--port", type=int, default=8792)
+    p.add_argument("--bind", default="127.0.0.1")
+    p.add_argument("--agent", default="")
+    p.add_argument("--referer", default="")
+    p.add_argument("--delay", type=float, default=0)
+    p.add_argument("--fail", action="store_true")
+    p.add_argument("--id", default="lander.stand-in")
+    p.add_argument("--name", default="Stand-in sources")
+    args = p.parse_args()
+
+    headers = {}
+    if args.agent:
+        headers["User-Agent"] = args.agent
+    if args.referer:
+        headers["Referer"] = args.referer
+
+    manifest = {
+        "id": args.id, "version": "1.0.0", "name": args.name,
+        "description": "Test sources that all play one file. For checking only.",
+        "resources": ["stream", "subtitles"], "types": ["movie", "series"], "idPrefixes": ["tt"], "catalogs": [],
+    }
+
+    def source(label, release, size, group):
+        hints = {"filename": release + ".mkv", "bingeGroup": f"{args.id}|{group}"}
+        if headers:
+            hints["proxyHeaders"] = {"request": headers}
+        return {"name": f"[RD+] {label}\n{args.name}", "description": f"{release}\n{size}",
+                "url": f"{args.video}?release={group}", "behaviorHints": hints}
+
+    class Handler(BaseHTTPRequestHandler):
+        def answer(self, body, status=200):
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            path = unquote(self.path.split("?")[0])
+            if path == "/manifest.json":
+                return self.answer(manifest)
+            if path.startswith("/stream/"):
+                if args.delay:
+                    time.sleep(args.delay)
+                if args.fail:
+                    return self.answer({"err": "down"}, 500)
+                streams = [source(*q) for q in QUALITIES]
+                streams.append({"name": "Torrent", "title": "A torrent Lander leaves out", "infoHash": "0" * 40})
+                return self.answer({"streams": streams})
+            if path.startswith("/subtitles/"):
+                host = self.headers.get("Host", f"127.0.0.1:{args.port}")
+                return self.answer({"subtitles": [{"id": "fr-1", "url": f"http://{host}/sub/fr.srt", "lang": "fra"}]})
+            if path.startswith("/sub/"):
+                data = b"1\n00:00:01,000 --> 00:00:04,000\nSous-titre d'essai\n"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-subrip")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            self.answer({"err": "not found"}, 404)
+
+        def log_message(self, *_):
+            pass
+
+    print(f"{args.name} on http://{args.bind}:{args.port}/manifest.json", flush=True)
+    ThreadingHTTPServer((args.bind, args.port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
