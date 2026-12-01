@@ -49,6 +49,9 @@ public actor Catalog {
         var titles: [String: Title] = [:]
         for t in all { titles[t.id] = t }
         self.titles = titles
+        var owners: [String: String] = [:]
+        for t in all where t.kind == .movie || t.kind == .series { owners[Trailers.itemId(for: t)] = t.id }
+        self.trailerOwners = owners
         var children = Self.makeChildren(all)
         for (season, episodes) in store.episodeIndex() { children[season] = episodes }
         self.children = children
@@ -228,17 +231,15 @@ public actor Catalog {
 
     public func titles(_ ids: [String]) -> [Title] { ids.compactMap { title($0) } }
 
-    /// The film or show a trailer id belongs to (`Trailers.itemId`).
+    /// The film or show a trailer id belongs to (`Trailers.itemId`): one dictionary lookup, kept up
+    /// to date as films and shows are added, so a made-up id costs nothing.
     public func title(trailerId: String) -> Title? {
         let id = StableID.normalise(trailerId)
-        if let hit = trailerOwners[id], let t = title(hit) { return t }
-        for t in titles.values where (t.kind == .movie || t.kind == .series) && Trailers.itemId(for: t) == id {
-            trailerOwners[id] = t.id
-            return t
-        }
-        return nil
+        guard StableID.isValid(id), let owner = trailerOwners[id] else { return nil }
+        return titles[owner]
     }
 
+    /// Trailer id → the film or show it belongs to.
     private var trailerOwners: [String: String] = [:]
 
     public func title(key: String) -> Title? { title(StableID.make(key)) }
@@ -282,6 +283,7 @@ public actor Catalog {
                 shows[show, default: episodeCache[show] ?? [:]][t.id] = t
             } else {
                 titles[t.id] = t
+                if t.kind == .movie || t.kind == .series { trailerOwners[Trailers.itemId(for: t)] = t.id }
             }
         }
         for (show, episodes) in shows { remember(show, episodes) }

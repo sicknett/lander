@@ -248,6 +248,11 @@ public enum StableID {
         id.replacingOccurrences(of: "-", with: "").lowercased()
     }
 
+    /// Whether an id (normalised) has the form Lander's ids have: 32 hex digits.
+    public static func isValid(_ id: String) -> Bool {
+        id.utf8.count == 32 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
     /// A short tag for an image address, so clients cache a picture until it changes.
     public static func tag(_ text: String) -> String {
         Hex.encode(Array(SHA256.hash(text).prefix(8)))

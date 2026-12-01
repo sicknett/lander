@@ -193,6 +193,26 @@ final class JellyfinAPITests: XCTestCase {
         XCTAssertEqual(none.status, 404)
     }
 
+    func testTrailerIdsAreFoundWithoutAScanAndJunkIsTurnedAway() async {
+        let seeded = await seed()
+        let trailerId = Trailers.itemId(for: seeded.movie)
+        let owner = await lander.catalog.title(trailerId: trailerId)
+        XCTAssertEqual(owner?.id, seeded.movie.id)
+        let random = await lander.catalog.title(trailerId: StableID.make("nothing at all"))
+        XCTAssertNil(random)
+        let malformed = await lander.catalog.title(trailerId: "../../etc")
+        XCTAssertNil(malformed)
+        // Pictures are open to anyone: a trailer's is its title's backdrop; junk is a plain 404.
+        let picture = await get("/Items/\(trailerId)/Images/Primary", ["maxWidth": "780"], token: nil)
+        XCTAssertEqual(picture.headers["Location"], "https://image.tmdb.org/t/p/w780/backdrop.jpg")
+        for junk in ["abc", "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz", String(repeating: "a", count: 5000), StableID.make("unknown")] {
+            let r = await get("/Items/\(junk)/Images/Primary", token: nil)
+            XCTAssertEqual(r.status, 404, junk.prefix(20).description)
+        }
+        XCTAssertFalse(StableID.isValid("ABCDEF0123456789ABCDEF0123456789"), "ids are compared after lower-casing")
+        XCTAssertTrue(StableID.isValid(StableID.normalise("ABCDEF01-2345-6789-ABCD-EF0123456789")))
+    }
+
     func testMediaSourceShapeHasJellyfinsRequiredFields() throws {
         var stream = StreamLink(url: "https://cdn.test/Film.2160p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos.mkv", name: "Addon\n4K", title: "Film 18.2 GB")
         stream.filename = "Film.2160p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos.mkv"

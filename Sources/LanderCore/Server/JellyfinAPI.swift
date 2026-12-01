@@ -722,15 +722,14 @@ extension Lander {
     /// own address at the size it asked for.
     func image(_ r: APIRequest, id: String, type: String) async throws -> APIResponse {
         let id = StableID.normalise(id)
+        // Open to anyone: an id that cannot be one of Lander's is turned away before any lookup.
+        guard StableID.isValid(id) else { return .error(404, "No picture.") }
         let kind = type.lowercased()
         var ref: String?
         var shape = "poster"
         if let lib = await catalog.library(id) {
             ref = await catalog.items(inLibrary: lib.id).first { $0.backdrop != nil }?.backdrop
             shape = "backdrop"
-        } else if let owner = await catalog.title(trailerId: id) {
-            ref = kind == "logo" ? owner.logo : owner.backdrop ?? owner.poster
-            shape = kind == "logo" ? "logo" : (owner.backdrop != nil ? "backdrop" : "poster")
         } else if let t = await catalog.title(id) {
             var parent: Title?
             if let seriesId = t.seriesId { parent = await catalog.title(seriesId) }
@@ -753,6 +752,10 @@ extension Lander {
             default:
                 ref = nil
             }
+        } else if let owner = await catalog.title(trailerId: id) {
+            // A title's trailer: its title's pictures.
+            ref = kind == "logo" ? owner.logo : owner.backdrop ?? owner.poster
+            shape = kind == "logo" ? "logo" : (owner.backdrop != nil ? "backdrop" : "poster")
         }
         guard let ref, let url = Self.imageURL(ref, shape: shape, width: r.int("fillWidth") ?? r.int("maxWidth") ?? r.int("width"),
                                                  height: r.int("fillHeight") ?? r.int("maxHeight") ?? r.int("height")) else {
