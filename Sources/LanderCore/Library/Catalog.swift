@@ -228,6 +228,19 @@ public actor Catalog {
 
     public func titles(_ ids: [String]) -> [Title] { ids.compactMap { title($0) } }
 
+    /// The film or show a trailer id belongs to (`Trailers.itemId`).
+    public func title(trailerId: String) -> Title? {
+        let id = StableID.normalise(trailerId)
+        if let hit = trailerOwners[id], let t = title(hit) { return t }
+        for t in titles.values where (t.kind == .movie || t.kind == .series) && Trailers.itemId(for: t) == id {
+            trailerOwners[id] = t.id
+            return t
+        }
+        return nil
+    }
+
+    private var trailerOwners: [String: String] = [:]
+
     public func title(key: String) -> Title? { title(StableID.make(key)) }
 
     public func children(of id: String) -> [Title] {

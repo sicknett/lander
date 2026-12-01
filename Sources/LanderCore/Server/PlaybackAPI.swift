@@ -20,6 +20,7 @@ extension Lander {
     /// the request when the title's page was opened; read the first source's tracks once in the
     /// background so the next answer has them.
     func playbackInfo(_ r: APIRequest, _ caller: Caller, itemId: String) async throws -> APIResponse {
+        if let trailer = await trailerPlaybackInfo(itemId) { return trailer }
         guard let t = await catalog.title(itemId), t.kind.isPlayable else { throw LanderError("No such item.", status: 404) }
         let started = Date()
         let group = await bingeGroup(caller.user.id, t)
@@ -51,6 +52,7 @@ extension Lander {
     /// Play: a redirect to the source itself, or the file passed through when the source needs
     /// headers. Nothing is ever converted.
     func stream(_ r: APIRequest, itemId: String) async throws -> APIResponse {
+        if let trailer = await trailerStream(itemId) { return trailer }
         guard let t = await catalog.title(itemId), t.kind.isPlayable else { throw LanderError("No such item.", status: 404) }
         let wanted = (r.q("mediaSourceId") ?? r.q("MediaSourceId")).map(StableID.normalise)
         // Only a source Lander found for this very title is played: an id from another title, or

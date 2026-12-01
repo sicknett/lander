@@ -79,8 +79,10 @@ extension Lander {
             if path.match("items/*/similar") != nil || path.match("movies/*/similar") != nil || path.match("shows/*/similar") != nil {
                 return .json(Self.emptyResult)
             }
-            if path.match("items/*/specialfeatures") != nil || path.match("users/*/items/*/specialfeatures") != nil
-                || path.match("items/*/localtrailers") != nil || path.match("users/*/items/*/localtrailers") != nil {
+            if let p = path.match("items/*/localtrailers") ?? path.match("users/*/items/*/localtrailers").map({ [$0[1]] }) {
+                return .json(try await localTrailers(r, userId, p[0]))
+            }
+            if path.match("items/*/specialfeatures") != nil || path.match("users/*/items/*/specialfeatures") != nil {
                 return .object([])
             }
             if path.match("items/*/thememedia") != nil {
@@ -252,6 +254,9 @@ extension Lander {
         var out: [BaseItemDto] = []
         for t in list {
             var d = m.dto(t)
+            if let imdb = t.imdb, t.kind == .movie || t.kind == .series, case .some(let trailer?) = await trailers.known(imdb) {
+                setTrailer(&d, trailer, t)
+            }
             // Lists carry sources only when they were found already: listing never waits on addons.
             if m.wants("MediaSources"), t.kind.isPlayable, let found = await resolver.cached(t), !found.isEmpty {
                 d.mediaSources = await mediaSources(t, found)
@@ -497,13 +502,27 @@ extension Lander {
         let id = StableID.normalise(id)
         if id == rootFolderId { return rootFolder() }
         if let lib = await catalog.library(id) { return libraryDto(lib, await catalog.items(inLibrary: lib.id)) }
-        guard var t = await catalog.title(id) else { throw LanderError("No such item.", status: 404) }
+        guard var t = await catalog.title(id) else {
+            // Not a title: perhaps a title's trailer.
+            if let owner = await catalog.title(trailerId: id), let trailer = await trailerFor(owner) { return trailerDto(owner, trailer) }
+            throw LanderError("No such item.", status: 404)
+        }
+        // Its trailer is asked for beside everything else, and waited for only a moment.
+        let trailers = self.trailers
+        let trailerTask: Task<Trailer?, Never>? = (t.kind == .movie || t.kind == .series) ? t.imdb.map { imdb in Task { await trailers.trailer(imdb) } } : nil
         // A title opened: its full details are read now if they never were.
         if t.kind == .movie || t.kind == .series {
             await catalog.ensureDetails(t.id)
             t = await catalog.title(id) ?? t
         }
         var d = (await dtos(userId, [t], r, extraFields: ["people"])).first!
+        if let trailerTask, let imdb = t.imdb {
+            if let trailer = await Catalog.trailer(of: trailerTask, within: 1.5) {
+                setTrailer(&d, trailer, t)
+            } else if case .some(let known?) = await trailers.known(imdb) {
+                setTrailer(&d, known, t)
+            }
+        }
         if t.kind.isPlayable {
             // The page is open: find its sources now, so Play is a redirect. A client that asks
             // for MediaSources outright waits for them; one that does not waits a moment, then
@@ -709,6 +728,9 @@ extension Lander {
         if let lib = await catalog.library(id) {
             ref = await catalog.items(inLibrary: lib.id).first { $0.backdrop != nil }?.backdrop
             shape = "backdrop"
+        } else if let owner = await catalog.title(trailerId: id) {
+            ref = kind == "logo" ? owner.logo : owner.backdrop ?? owner.poster
+            shape = kind == "logo" ? "logo" : (owner.backdrop != nil ? "backdrop" : "poster")
         } else if let t = await catalog.title(id) {
             var parent: Title?
             if let seriesId = t.seriesId { parent = await catalog.title(seriesId) }

@@ -154,6 +154,7 @@ function render() {
       <div><label>Keep found sources for (minutes)</label><input id="cache" type="number" min="1" max="1440" value="${Math.round(s.cacheMinutes)}"></div>
       <div><label>Metadata language</label><input id="lang" type="text" value="${esc(s.language)}"></div>
     </div>
+    <label><input type="checkbox" id="trailers" ${s.trailers ? "checked" : ""} ${s.trailersFromEnvironmentOff ? "disabled" : ""}> Trailers from IMDb${s.trailersFromEnvironmentOff ? " (turned off with LANDER_TRAILERS)" : ""}</label>
     <div class="row" style="margin-top:12px"><button class="primary" id="saveserver">Save</button>${s.tmdbKeySet && !s.tmdbFromEnvironment ? '<button id="cleartmdb">Remove TMDB key</button>' : ""}<span class="msg" id="servermsg"></span></div>
     <p class="sub" style="margin-top:12px">Lander ${esc(s.version)} · answers as Jellyfin ${esc(s.jellyfinVersion)} · port ${s.port}</p></section>
 
@@ -170,7 +171,7 @@ function render() {
   };
   $("#refresh").onclick = async () => { await call("POST", "/lander/api/refresh"); say($("#refmsg"), "Reading now; counts update in a minute.", true); };
   $("#saveserver").onclick = async () => {
-    const body = { serverName: $("#sname").value, waitSeconds: Number($("#wait").value), cacheMinutes: Number($("#cache").value), language: $("#lang").value };
+    const body = { serverName: $("#sname").value, waitSeconds: Number($("#wait").value), cacheMinutes: Number($("#cache").value), language: $("#lang").value, trailers: $("#trailers").checked };
     if ($("#tmdb").value) body.tmdbKey = $("#tmdb").value;
     try { await call("POST", "/lander/api/settings", body); await load(); say($("#servermsg"), "Saved.", true); } catch (e) { say($("#servermsg"), e.message); }
   };

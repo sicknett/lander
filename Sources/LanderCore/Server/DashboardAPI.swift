@@ -159,6 +159,10 @@ extension Lander {
             try store.setSetting("cache_minutes", String(value))
             await resolver.configure(keepFor: value * 60)
         }
+        if let on = body["trailers"] as? Bool {
+            try store.setSetting("trailers", on ? nil : "off")
+            settings.trailers = on && config.trailers
+        }
         if let language = body["language"] as? String, !language.isEmpty {
             try store.setSetting("language", language)
             await tmdb.setLanguage(language)
@@ -219,6 +223,7 @@ extension Lander {
             "server": [
                 "name": serverName, "id": serverId, "version": LanderVersion.version, "jellyfinVersion": Self.jellyfinVersion, "port": config.port,
                 "tmdbKeySet": settings.tmdbKey != nil, "tmdbFromEnvironment": store.setting("tmdb_key") == nil && config.tmdbKey != nil,
+                "trailers": settings.trailers, "trailersFromEnvironmentOff": !config.trailers,
                 "waitSeconds": await resolver.waitBudget, "cacheMinutes": await resolver.keepFor / 60, "language": await tmdb.language,
             ] as [String: Any],
             "connect": connectInfo(),

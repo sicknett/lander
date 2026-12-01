@@ -11,6 +11,7 @@ public struct BaseItemDto: Codable, Sendable, Equatable {
     public var serverId: String?
     public var id: String
     public var etag: String?
+    public var extraType: String?
     public var dateCreated: String?
     public var canDelete: Bool?
     public var canDownload: Bool?

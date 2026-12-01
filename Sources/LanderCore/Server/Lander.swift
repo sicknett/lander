@@ -124,6 +124,8 @@ public struct LanderConfig: Sendable {
     public var resetAdminPassword: String?
     public var resetAdminUser: String?
     public var refreshInBackground = true
+    /// Trailers from IMDb (`LANDER_TRAILERS=off` turns them off; the dashboard can too).
+    public var trailers = true
 
     public init(dataDirectory: String, port: Int) {
         self.dataDirectory = dataDirectory
@@ -137,6 +139,12 @@ final class LiveSettings: @unchecked Sendable {
     private var _tmdbKey: String?
     private var _rules = SourceRules()
     private var _serverName = "Lander"
+    private var _trailers = true
+
+    var trailers: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _trailers }
+        set { lock.lock(); _trailers = newValue; lock.unlock() }
+    }
 
     func read<T>(_ body: (LiveSettings) -> T) -> T {
         lock.lock()
@@ -170,6 +178,7 @@ public final class Lander: Sendable {
     public let resolver: StreamResolver
     public let probes: ProbeCache
     public let tmdb: TMDB
+    public let trailers: Trailers
     public let log: LanderLog
     public let serverId: String
     let settings: LiveSettings
@@ -194,7 +203,9 @@ public final class Lander: Sendable {
         settings.tmdbKey = store.setting("tmdb_key") ?? config.tmdbKey
         settings.rules = store.codable(SourceRules.self, "source_rules") ?? SourceRules()
         settings.serverName = store.setting("server_name") ?? config.serverName ?? "Lander"
+        settings.trailers = config.trailers && store.setting("trailers") != "off"
         self.settings = settings
+        self.trailers = Trailers(log: log, enabled: { settings.trailers })
         let tmdb = TMDB(key: { settings.tmdbKey })
         self.tmdb = tmdb
         let catalog = Catalog(store: store, tmdb: tmdb, log: log)
