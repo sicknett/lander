@@ -104,6 +104,12 @@ public actor TMDB {
         return kind == .movie ? answer?.movieResults?.first?.id : answer?.tvResults?.first?.id
     }
 
+    /// The TMDB id a TVDB id names.
+    public func find(tvdb: Int, kind: Kind) async throws -> Int? {
+        let answer = try await get(FindAnswer.self, "/find/\(tvdb)", ["external_source": "tvdb_id"], keepFor: 7 * 24 * 3600)
+        return kind == .movie ? answer?.movieResults?.first?.id : answer?.tvResults?.first?.id
+    }
+
     public func details(_ kind: Kind, _ id: Int) async throws -> TMDBDetails? {
         let lang = String(language.prefix(2))
         let extra = kind == .movie ? "release_dates" : "content_ratings"

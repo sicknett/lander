@@ -517,6 +517,140 @@ public actor Catalog {
         }
     }
 
+    // MARK: - Finding any title by its ids
+
+    /// An id another service knows a title by, as `AnyProviderIdEquals` names it.
+    public struct ProviderRef: Hashable, Sendable {
+        public enum Provider: String, Sendable { case imdb, tmdb, tvdb }
+        public var provider: Provider
+        public var value: String
+
+        /// `imdb.tt0111161`, `Imdb.tt0111161`, `tmdb.603`, `tvdb:81189`, or a bare IMDb id.
+        public init?(_ text: String) {
+            let t = text.trimmingCharacters(in: .whitespaces)
+            if ContentID.isIMDb(t) { provider = .imdb; value = t; return }
+            guard let at = t.firstIndex(where: { $0 == "." || $0 == ":" || $0 == "=" }) else { return nil }
+            let name = t[..<at].lowercased()
+            let v = String(t[t.index(after: at)...]).trimmingCharacters(in: .whitespaces)
+            guard !v.isEmpty else { return nil }
+            switch name {
+            case "imdb": guard ContentID.isIMDb(v) else { return nil }; provider = .imdb
+            case "tmdb", "themoviedb": guard Int(v) != nil else { return nil }; provider = .tmdb
+            case "tvdb", "thetvdb": guard Int(v) != nil else { return nil }; provider = .tvdb
+            default: return nil
+            }
+            value = v
+        }
+    }
+
+    private var lookups: [String: Task<String?, Never>] = [:]
+    private var misses: [String: Date] = [:]
+
+    /// The titles these ids name, of these kinds: those already known, and any other an addon (or
+    /// TMDB) can describe, made on the spot with the same stable ids a library would give them, so
+    /// their pages, sources and episodes work as any other's. Asked in parallel; an id nobody
+    /// knows is not asked again for ten minutes.
+    public func lookup(_ refs: [ProviderRef], kinds: Set<ItemKind>) async -> [Title] {
+        let kinds = kinds.intersection([.movie, .series]).isEmpty ? [.movie, .series] : kinds.intersection([.movie, .series])
+        // Answers keep the order the ids were asked in.
+        var found: [(Int, String)] = []
+        await withTaskGroup(of: [(Int, String)].self) { group in
+            for (at, ref) in refs.enumerated() {
+                // Known as one kind: that is what it is, whatever else was asked.
+                let already = kinds.compactMap { known(ref, $0) }
+                if !already.isEmpty { found += already.map { (at, $0.id) }; continue }
+                for kind in kinds {
+                    let key = "\(kind.rawValue):\(ref.provider.rawValue):\(ref.value)"
+                    if let when = misses[key], Date().timeIntervalSince(when) < 600 { continue }
+                    let task = lookups[key] ?? Task { await self.make(ref, kind) }
+                    lookups[key] = task
+                    group.addTask {
+                        let id = await task.value
+                        await self.lookupDone(key, id)
+                        return id.map { [(at, $0)] } ?? []
+                    }
+                }
+            }
+            for await ids in group { found += ids }
+        }
+        found.sort { $0.0 < $1.0 }
+        var seen = Set<String>()
+        return found.map(\.1).filter { seen.insert($0).inserted }.compactMap { titles[$0] }
+    }
+
+    private func lookupDone(_ key: String, _ id: String?) {
+        lookups[key] = nil
+        if id == nil { misses[key] = Date() } else { misses[key] = nil }
+        if misses.count > 5000 { misses = misses.filter { Date().timeIntervalSince($0.value) < 600 } }
+    }
+
+    static func looksLikeSeries(_ meta: Meta) -> Bool {
+        if (meta.videos ?? []).contains(where: { $0.season != nil }) { return true }
+        return meta.type == "series" && meta.videos == nil
+    }
+
+    private func known(_ ref: ProviderRef, _ kind: ItemKind) -> Title? {
+        titles.values.first { t in
+            guard t.kind == kind else { return false }
+            switch ref.provider {
+            case .imdb: return t.imdb == ref.value || t.contentId == ref.value
+            case .tmdb: return t.tmdb == Int(ref.value) || t.contentId == "tmdb:\(ref.value)"
+            case .tvdb: return t.tvdb == Int(ref.value) || t.contentId == "tvdb:\(ref.value)"
+            }
+        }
+    }
+
+    /// Makes the title: from the metadata addons by IMDb id (TMDB turns TMDB and TVDB ids into
+    /// one when there is a key), else by the addon's own id form (`tmdb:603`), else from TMDB alone.
+    private func make(_ ref: ProviderRef, _ kind: ItemKind) async -> String? {
+        let type = kind == .movie ? "movie" : "series"
+        let tmdbKind: TMDB.Kind = kind == .movie ? .movie : .tv
+        var imdb: String? = ref.provider == .imdb ? ref.value : nil
+        var tmdbId: Int? = ref.provider == .tmdb ? Int(ref.value) : nil
+        var details: TMDBDetails?
+        if tmdb.hasKey {
+            if ref.provider == .tvdb, let n = Int(ref.value) { tmdbId = try? await tmdb.find(tvdb: n, kind: tmdbKind) }
+            if imdb == nil, let id = tmdbId {
+                details = try? await tmdb.details(tmdbKind, id)
+                if let i = details?.externalIds?.imdbId ?? details?.imdbId, ContentID.isIMDb(i) { imdb = i }
+            }
+        }
+        // The id addons are asked with: IMDb when known, else the provider's own form.
+        let contentId = imdb ?? "\(ref.provider.rawValue):\(ref.value)"
+        var meta: Meta?
+        let addons = enabledAddons(.meta, type: type, id: contentId)
+        if !addons.isEmpty { meta = try? await addonClient.meta(type: type, id: contentId, from: addons) }
+        // Some addons answer a film's request for a show's id (and the other way round) with the
+        // same entry: a show is what has seasons.
+        if let m = meta, Self.looksLikeSeries(m) != (kind == .series) { meta = nil }
+        if var meta, meta.type == type || meta.type.isEmpty {
+            meta.type = type
+            if meta.imdbId == nil, let imdb { meta.imdbId = imdb }
+            var t = MetaReading.merge(meta, into: title(key: kind == .movie ? Title.movieKey(MetaReading.contentId(meta)) : Title.seriesKey(MetaReading.contentId(meta))), full: true)
+            if ref.provider == .tvdb, let n = Int(ref.value) { t.tvdb = n }
+            if let tmdbId, t.tmdb == nil { t.tmdb = tmdbId }
+            put([t])
+            log.info("found \(t.name) on demand (\(ref.provider.rawValue))")
+            await ensureDetails(t.id)
+            return t.id
+        }
+        // No addon knows it: TMDB alone, when there is a key.
+        guard tmdb.hasKey else { return nil }
+        if tmdbId == nil, let imdb { tmdbId = try? await tmdb.find(imdb: imdb, kind: tmdbKind) }
+        guard let id = tmdbId else { return nil }
+        if details == nil { details = try? await tmdb.details(tmdbKind, id) }
+        guard let details, let name = details.title ?? details.name else { return nil }
+        let cid = imdb ?? "tmdb:\(id)"
+        var t = title(key: kind == .movie ? Title.movieKey(cid) : Title.seriesKey(cid))
+            ?? Title(key: kind == .movie ? Title.movieKey(cid) : Title.seriesKey(cid), kind: kind, contentId: cid, name: name)
+        t = MetaReading.enrich(t, with: details, language: await tmdb.language)
+        if ref.provider == .tvdb, let n = Int(ref.value) { t.tvdb = n }
+        put([t])
+        log.info("found \(t.name) on demand from TMDB (\(ref.provider.rawValue))")
+        await ensureDetails(t.id)
+        return t.id
+    }
+
     // MARK: - Search
 
     /// Titles whose name matches: those already known first, then what addons that can search

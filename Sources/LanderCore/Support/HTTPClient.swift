@@ -14,6 +14,8 @@ public enum SafeError {
     public static func describe(_ error: Error) -> String {
         if let status = error as? HTTPStatusError { return status.description }
         if let lander = error as? LanderError { return lander.message }
+        if let refused = error as? OutboundGuard.Refused { return refused.description }
+        if let large = error as? TooLarge { return large.description }
         if error is DecodingError { return "the answer could not be read" }
         if error is CancellationError { return "cancelled" }
         if let url = error as? URLError {
@@ -33,39 +35,110 @@ public enum SafeError {
     }
 }
 
-/// Outgoing requests (addons, TMDB, probes), the same on macOS and Linux. Built on completion
-/// handlers rather than the async conveniences, which Linux's Foundation does not all have.
-public final class HTTPClient: @unchecked Sendable {
+/// Where a request goes: a fixed service Lander trusts (TMDB), or an address that came from an
+/// addon, which `OutboundGuard` checks before the request and on every redirect.
+public enum Destination: Sendable {
+    case trusted
+    case outside(allowedHost: String?)
+}
+
+/// An answer larger than the request allows.
+public struct TooLarge: Error, CustomStringConvertible {
+    public let limit: Int
+    public var description: String { "the answer is larger than \(limit) bytes" }
+}
+
+/// Sizes Lander reads at most.
+public enum Limits {
+    /// Addon manifests, catalogues and meta answers, and TMDB's.
+    public static let json = 10 << 20
+    public static let subtitle = 5 << 20
+}
+
+/// A body read up to a limit, counted as it arrives: an answer that says it is too large is
+/// refused before its body, and one that grows too large is stopped there.
+struct CappedBody {
+    enum Outcome { case more, full, over }
+
+    let limit: Int
+    /// Keep the first `limit` bytes instead of failing (reading the start of a file).
+    let truncate: Bool
+    var data = Data()
+
+    func accepts(expectedLength: Int64) -> Bool {
+        truncate || expectedLength < 0 || expectedLength <= Int64(limit)
+    }
+
+    mutating func append(_ chunk: Data) -> Outcome {
+        data.append(chunk)
+        if data.count < limit { return .more }
+        if truncate {
+            if data.count > limit { data = data.prefix(limit) }
+            return .full
+        }
+        return data.count > limit ? .over : .more
+    }
+}
+
+/// Outgoing requests (addons, TMDB, probes), the same on macOS and Linux. Bodies are read as they
+/// arrive and never past their limit; redirects are checked one by one before they are followed.
+public final class HTTPClient: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     public static let shared = HTTPClient()
 
     public static let userAgent = "Lander/\(LanderVersion.version)"
 
-    let session: URLSession
+    private var session: URLSession!
+    private let lock = NSLock()
+    private var collectors: [Int: Collector] = [:]
 
-    public init() {
+    private final class Collector: @unchecked Sendable {
+        var body: CappedBody
+        let destination: Destination
+        let continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>
+        var response: HTTPURLResponse?
+        var failure: Error?
+        var finishedEarly = false
+        var redirects = 0
+
+        init(body: CappedBody, destination: Destination, continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) {
+            self.body = body
+            self.destination = destination
+            self.continuation = continuation
+        }
+    }
+
+    public override init() {
+        super.init()
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpMaximumConnectionsPerHost = 8
         configuration.httpAdditionalHeaders = ["User-Agent": Self.userAgent]
-        session = URLSession(configuration: configuration)
+        session = URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }
 
-    /// The body and status of a request. Cancelling the calling task cancels the request.
-    public func data(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    private func collector(_ task: URLSessionTask) -> Collector? {
+        lock.lock()
+        defer { lock.unlock() }
+        return collectors[task.taskIdentifier]
+    }
+
+    /// The body and status of a request, read up to `limit` bytes. Addresses from outside are
+    /// checked first, and each redirect before it is followed. Cancelling the calling task
+    /// cancels the request.
+    public func data(_ request: URLRequest, limit: Int = Limits.json, truncate: Bool = false,
+                     destination: Destination = .trusted) async throws -> (Data, HTTPURLResponse) {
+        guard let url = request.url else { throw URLError(.badURL) }
+        if case .outside(let host) = destination { try await OutboundGuard.checkAsync(url, allowedHost: host) }
         let box = TaskBox()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>) in
-                let task = session.dataTask(with: request) { data, response, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else if let http = response as? HTTPURLResponse {
-                        continuation.resume(returning: (data ?? Data(), http))
-                    } else {
-                        continuation.resume(throwing: URLError(.badServerResponse))
-                    }
-                }
+                let task = session.dataTask(with: request)
+                let c = Collector(body: CappedBody(limit: limit, truncate: truncate), destination: destination, continuation: continuation)
+                lock.lock()
+                collectors[task.taskIdentifier] = c
+                lock.unlock()
                 box.set(task)
                 task.resume()
             }
@@ -74,26 +147,97 @@ public final class HTTPClient: @unchecked Sendable {
         }
     }
 
-    /// A GET with a time limit; anything but a 2xx answer is an error.
-    public func get(_ url: URL, timeout: TimeInterval, headers: [String: String] = [:]) async throws -> Data {
+    public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                           newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        guard let c = collector(task) else { return completionHandler(request) }
+        c.redirects += 1
+        if c.redirects > 5 {
+            c.failure = OutboundGuard.Refused(reason: "too many redirects")
+            completionHandler(nil)
+            task.cancel()
+            return
+        }
+        if case .outside(let host) = c.destination {
+            do {
+                guard let next = request.url else { throw URLError(.badURL) }
+                try OutboundGuard.check(next, allowedHost: host)
+            } catch {
+                c.failure = error
+                completionHandler(nil)
+                task.cancel()
+                return
+            }
+        }
+        completionHandler(request)
+    }
+
+    public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                           completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        guard let c = collector(dataTask) else { return completionHandler(.allow) }
+        c.response = response as? HTTPURLResponse
+        if !c.body.accepts(expectedLength: response.expectedContentLength) {
+            c.failure = TooLarge(limit: c.body.limit)
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard let c = collector(dataTask), c.failure == nil, !c.finishedEarly else { return }
+        switch c.body.append(data) {
+        case .more:
+            break
+        case .full:
+            c.finishedEarly = true
+            dataTask.cancel()
+        case .over:
+            c.failure = TooLarge(limit: c.body.limit)
+            dataTask.cancel()
+        }
+    }
+
+    public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let c = collectors.removeValue(forKey: task.taskIdentifier)
+        lock.unlock()
+        guard let c else { return }
+        if let failure = c.failure {
+            c.continuation.resume(throwing: failure)
+        } else if c.finishedEarly, let response = c.response {
+            c.continuation.resume(returning: (c.body.data, response))
+        } else if let error {
+            c.continuation.resume(throwing: error)
+        } else if let response = c.response ?? task.response as? HTTPURLResponse {
+            c.continuation.resume(returning: (c.body.data, response))
+        } else {
+            c.continuation.resume(throwing: URLError(.badServerResponse))
+        }
+    }
+
+    /// A GET with a time limit and a size limit; anything but a 2xx answer is an error.
+    public func get(_ url: URL, timeout: TimeInterval, limit: Int = Limits.json, destination: Destination,
+                    headers: [String: String] = [:]) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         for (k, v) in headers { request.setValue(v, forHTTPHeaderField: k) }
-        let (data, response) = try await data(request)
+        let (data, response) = try await data(request, limit: limit, destination: destination)
         guard (200..<300).contains(response.statusCode) else { throw HTTPStatusError(code: response.statusCode) }
         return data
     }
 
-    /// The first bytes of a file, for reading its track list.
-    public func head(of url: URL, bytes: Int, headers: [String: String] = [:], timeout: TimeInterval = 8) async throws -> Data {
+    /// The first bytes of a file, for reading its track list. A server that ignores the range is
+    /// cut off at the limit.
+    public func head(of url: URL, bytes: Int, headers: [String: String] = [:], timeout: TimeInterval = 8,
+                     destination: Destination) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue("bytes=0-\(bytes - 1)", forHTTPHeaderField: "Range")
         for (k, v) in headers { request.setValue(v, forHTTPHeaderField: k) }
-        let (data, response) = try await data(request)
+        let (data, response) = try await data(request, limit: bytes, truncate: true, destination: destination)
         guard (200..<300).contains(response.statusCode) else { throw HTTPStatusError(code: response.statusCode) }
-        return data.count > bytes ? data.prefix(bytes) : data
+        return data
     }
 }
 
@@ -142,14 +286,19 @@ public final class ProxyStream: NSObject, URLSessionDataDelegate, @unchecked Sen
     private var paused = false
     private var task: URLSessionDataTask?
     private var session: URLSession?
+    private var allowedHost: String?
+    private var redirects = 0
+    private var refusal: Error?
 
     private static let high = 8 << 20
     private static let low = 2 << 20
 
     /// Opens the source with the client's range and the source's own headers, and waits for its
     /// answer's head.
-    public static func open(_ url: URL, headers: [String: String], range: String?) async throws -> (Head, ProxyStream) {
+    public static func open(_ url: URL, headers: [String: String], range: String?, allowedHost: String?) async throws -> (Head, ProxyStream) {
+        try await OutboundGuard.checkAsync(url, allowedHost: allowedHost)
         let stream = ProxyStream()
+        stream.allowedHost = allowedHost
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
         request.setValue(HTTPClient.userAgent, forHTTPHeaderField: "User-Agent")
@@ -171,8 +320,37 @@ public final class ProxyStream: NSObject, URLSessionDataDelegate, @unchecked Sen
         return (head, stream)
     }
 
+    /// Each redirect is checked before it is followed, as the first address was.
+    public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                           newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        lock.lock()
+        redirects += 1
+        let count = redirects
+        let host = allowedHost
+        lock.unlock()
+        do {
+            guard count <= 5 else { throw OutboundGuard.Refused(reason: "too many redirects") }
+            guard let next = request.url else { throw URLError(.badURL) }
+            try OutboundGuard.check(next, allowedHost: host)
+            completionHandler(request)
+        } catch {
+            lock.lock()
+            refusal = error
+            lock.unlock()
+            completionHandler(nil)
+            task.cancel()
+        }
+    }
+
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        lock.lock()
+        let refused = refusal != nil
+        lock.unlock()
+        if refused {
+            completionHandler(.cancel)
+            return
+        }
         var headers: [String: String] = [:]
         let http = response as? HTTPURLResponse
         for (k, v) in http?.allHeaderFields ?? [:] {
@@ -207,13 +385,14 @@ public final class ProxyStream: NSObject, URLSessionDataDelegate, @unchecked Sen
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock()
         finished = true
-        failure = error
+        let ending = refusal ?? error
+        failure = ending
         let waiter = self.waiter
         self.waiter = nil
         let headWaiter = self.headWaiter
         self.headWaiter = nil
         lock.unlock()
-        if let error {
+        if let error = ending {
             waiter?.resume(throwing: error)
             headWaiter?.resume(throwing: error)
         } else {

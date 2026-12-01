@@ -53,8 +53,10 @@ extension Lander {
     func stream(_ r: APIRequest, itemId: String) async throws -> APIResponse {
         guard let t = await catalog.title(itemId), t.kind.isPlayable else { throw LanderError("No such item.", status: 404) }
         let wanted = (r.q("mediaSourceId") ?? r.q("MediaSourceId")).map(StableID.normalise)
+        // Only a source Lander found for this very title is played: an id from another title, or
+        // one it never found, falls back to this title's own best source.
         var source: ResolvedSource?
-        if let wanted, wanted != t.id { source = await resolver.source(wanted) }
+        if let wanted, wanted != t.id { source = await resolver.source(wanted, for: t) }
         if source == nil {
             let found = await resolver.resolve(t)
             source = found.first { $0.id == wanted } ?? found.first
@@ -65,7 +67,15 @@ extension Lander {
             return .redirect(url.absoluteString)
         }
         log.info("play \(t.name): passed through from \(source.source.addonName)")
-        let (head, body) = try await ProxyStream.open(url, headers: source.source.stream.requestHeaders ?? [:], range: r.headers["range"])
+        let head: ProxyStream.Head
+        let body: ProxyStream
+        do {
+            (head, body) = try await ProxyStream.open(url, headers: source.source.stream.requestHeaders ?? [:], range: r.headers["range"],
+                                                      allowedHost: source.source.addonHost)
+        } catch let refused as OutboundGuard.Refused {
+            log.warning("play \(t.name): source refused (\(refused.reason))")
+            return .error(502, "That source's address cannot be fetched by the server.")
+        }
         var headers: [String: String] = [:]
         for (k, v) in head.headers {
             let key = k.lowercased()
@@ -87,14 +97,23 @@ extension Lander {
 
     /// An addon's subtitle, passed through (they are small) so its address is never handed out.
     func subtitle(sourceId: String, index: Int, itemId: String) async throws -> APIResponse {
-        guard let source = await resolver.source(sourceId) else { return .error(404, "No such subtitle.") }
+        guard let t = await catalog.title(itemId), let source = await resolver.source(sourceId, for: t) else { return .error(404, "No such subtitle.") }
         // External subtitles follow the file's own tracks: those read from the file, or the two
         // (picture and sound) described when it was not read yet.
         let probe = await probes.result(source.id)
         var at = index - (probe?.tracks.count ?? 2)
         if !source.subtitles.indices.contains(at) { at = index - 2 }
         guard source.subtitles.indices.contains(at), let url = URL(string: source.subtitles[at].url) else { return .error(404, "No such subtitle.") }
-        let data = try await HTTPClient.shared.get(url, timeout: 15)
+        let data: Data
+        do {
+            data = try await HTTPClient.shared.get(url, timeout: 15, limit: Limits.subtitle,
+                                                   destination: .outside(allowedHost: source.subtitles[at].originHost))
+        } catch let refused as OutboundGuard.Refused {
+            log.warning("subtitle refused (\(refused.reason))")
+            return .error(502, "That subtitle's address cannot be fetched by the server.")
+        } catch is TooLarge {
+            return .error(502, "That subtitle is too large.")
+        }
         let vtt = url.path.lowercased().hasSuffix(".vtt")
         return APIResponse(status: 200, headers: ["Content-Type": vtt ? "text/vtt; charset=utf-8" : "application/x-subrip; charset=utf-8"], body: .data(data))
     }
@@ -138,7 +157,7 @@ extension Lander {
         try store.saveUserData(userId, t.id, d)
         if let s = rep.session { await playing.start(s, .init(userId: userId, itemId: t.id, sourceId: rep.sourceId, lastReport: Date())) }
         // The release being played is the one the next episode should come from.
-        if t.kind == .episode, let series = t.seriesId, let sid = rep.sourceId, let source = await resolver.source(sid),
+        if t.kind == .episode, let series = t.seriesId, let sid = rep.sourceId, let source = await resolver.source(sid, for: t),
            let group = source.source.stream.bingeGroup, !group.isEmpty {
             store.setBingeGroup(userId: userId, seriesId: series, group)
         }

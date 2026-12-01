@@ -14,12 +14,15 @@ Options:
     --delay SECONDS       answer source requests this much later (a slow addon)
     --fail                answer source requests with an error (an addon that is down)
     --id / --name         run a second copy as a different addon
+    --subtitle-url URL    offer this subtitle address instead of its own (for checking what
+                          Lander refuses to fetch)
+It also answers /redirect?to=<address> with a redirect, and /big with 6 MB of text.
 """
 import argparse
 import json
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse, parse_qs
 
 QUALITIES = [
     # (label, release text, size, group)
@@ -41,6 +44,7 @@ def main():
     p.add_argument("--fail", action="store_true")
     p.add_argument("--id", default="lander.stand-in")
     p.add_argument("--name", default="Stand-in sources")
+    p.add_argument("--subtitle-url", default="")
     args = p.parse_args()
 
     headers = {}
@@ -86,7 +90,23 @@ def main():
                 return self.answer({"streams": streams})
             if path.startswith("/subtitles/"):
                 host = self.headers.get("Host", f"127.0.0.1:{args.port}")
-                return self.answer({"subtitles": [{"id": "fr-1", "url": f"http://{host}/sub/fr.srt", "lang": "fra"}]})
+                url = args.subtitle_url or f"http://{host}/sub/fr.srt"
+                return self.answer({"subtitles": [{"id": "fr-1", "url": url, "lang": "fra"}]})
+            if path == "/redirect":
+                target = parse_qs(urlparse(self.path).query).get("to", [""])[0]
+                self.send_response(302)
+                self.send_header("Location", target)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if path == "/big":
+                data = b"x" * (6 << 20)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-subrip")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if path.startswith("/sub/"):
                 data = b"1\n00:00:01,000 --> 00:00:04,000\nSous-titre d'essai\n"
                 self.send_response(200)

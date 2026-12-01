@@ -29,9 +29,6 @@ extension Lander {
         if method == "POST", path.match("users/authenticatebyname") != nil { return try authenticate(r) }
         if method == "GET", let p = path.match("items/*/images/*") ?? path.match("items/*/images/*/*") { return try await image(r, id: p[0], type: p[1]) }
         if method == "GET", path.match("users/*/images/*") != nil { return .error(404, "No picture.") }
-        if method == "GET", let p = path.match("videos/*/*/subtitles/*/stream.*") ?? path.match("videos/*/*/subtitles/*/*/stream.*") {
-            return try await subtitle(sourceId: p[1], index: Int(p[2]) ?? -1, itemId: p[0])
-        }
 
         // Everything else needs a signed-in user.
         let caller = try authorise(r)
@@ -68,6 +65,9 @@ extension Lander {
             if let p = path.match("shows/*/seasons") { return .json(try await seasons(r, userId, seriesId: p[0])) }
             if let p = path.match("shows/*/episodes") { return .json(try await episodes(r, userId, seriesId: p[0])) }
             if path.match("search/hints") != nil { return try await searchHints(r, userId) }
+            if let p = path.match("videos/*/*/subtitles/*/stream.*") ?? path.match("videos/*/*/subtitles/*/*/stream.*") {
+                return try await subtitle(sourceId: p[1], index: Int(p[2]) ?? -1, itemId: p[0])
+            }
             if let p = path.match("items/*/playbackinfo") { return try await playbackInfo(r, caller, itemId: p[0]) }
             if let p = path.match("videos/*/stream") ?? path.match("videos/*/stream.*") ?? path.match("items/*/download") {
                 return try await stream(r, itemId: p[0])
@@ -336,7 +336,15 @@ extension Lander {
         let ids = r.list("ids")
         let term = r.q("searchTerm")
 
-        if !ids.isEmpty {
+        let providerRefs = r.list("anyProviderIdEquals").compactMap(Catalog.ProviderRef.init)
+        if !providerRefs.isEmpty {
+            // A title looked up by its IMDb, TMDB or TVDB id: any title the addons can describe,
+            // whether or not a library lists it.
+            base = await catalog.lookup(providerRefs, kinds: include ?? [.movie, .series])
+            keepOrder = true
+        } else if r.q("anyProviderIdEquals") != nil {
+            base = []
+        } else if !ids.isEmpty {
             base = await catalog.titles(ids)
             keepOrder = true
         } else if let parent = r.q("parentId").map(StableID.normalise) {

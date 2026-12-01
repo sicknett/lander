@@ -49,6 +49,8 @@ public actor StreamResolver {
     }
 
     private var entries: [String: Entry] = [:]
+    /// Every source found lately, with the title it was found for: a source is only ever played
+    /// or passed through for that title.
     private var known: [String: (key: String, source: ResolvedSource, at: Date)] = [:]
     private let catalog: Catalog
     private let client: AddonClient
@@ -75,7 +77,11 @@ public actor StreamResolver {
         if let waitBudget { self.waitBudget = waitBudget }
     }
 
-    public static func sourceId(addonId: String, url: String) -> String { StableID.make("source:\(addonId):\(url)") }
+    /// Made from the title, the addon and the link: a media source's id belongs to one title, as
+    /// Jellyfin's do.
+    public static func sourceId(titleKey: String, addonId: String, url: String) -> String {
+        StableID.make("source:\(titleKey):\(addonId):\(url)")
+    }
 
     private static func key(_ title: Title) -> String { "\(title.addonType)|\(title.contentId)" }
 
@@ -92,7 +98,11 @@ public actor StreamResolver {
     }
 
     /// A source by its id, from any title resolved lately.
-    public func source(_ id: String) -> ResolvedSource? { known[StableID.normalise(id)]?.source }
+    /// A source by its id, if it was found for this title.
+    public func source(_ id: String, for title: Title) -> ResolvedSource? {
+        guard let hit = known[StableID.normalise(id)], hit.key == Self.key(title) else { return nil }
+        return hit.source
+    }
 
     /// Starts finding a title's sources without waiting (the next episode while this one plays).
     public func prefetch(_ title: Title) {
@@ -198,14 +208,14 @@ public actor StreamResolver {
         guard var e = entries[key] else { return }
         e.sources += found
         e.pending.remove(addonId)
-        e.ranked = rank(e)
+        e.ranked = rank(e, key: key)
         entries[key] = e
     }
 
     private func addSubtitles(_ key: String, _ subtitles: [SubtitleRef]) {
         guard var e = entries[key] else { return }
         e.subtitles = subtitles
-        e.ranked = rank(e)
+        e.ranked = rank(e, key: key)
         entries[key] = e
     }
 
@@ -214,7 +224,7 @@ public actor StreamResolver {
         e.pending = []
         e.asked = true
         e.finished = Date()
-        e.ranked = rank(e)
+        e.ranked = rank(e, key: key)
         entries[key] = e
         // Old titles go, so memory stays small however long the server runs.
         if entries.count > 500 { entries = entries.filter { fresh($0.value) } }
@@ -226,7 +236,7 @@ public actor StreamResolver {
 
     /// Playable sources in the admin's order: ROVE's `SourceOrder.arrange` over the addons'
     /// answers, torrents and website links left out.
-    private func rank(_ e: Entry) -> [ResolvedSource] {
+    private func rank(_ e: Entry, key: String) -> [ResolvedSource] {
         let r = rules()
         let playable = e.sources.filter { $0.stream.playableURL != nil }
         let ranking = SourceOrder.providerRanking(servers: [], addons: e.ranking, r.order)
@@ -234,11 +244,16 @@ public actor StreamResolver {
         var seen = Set<String>()
         var out: [ResolvedSource] = []
         for s in arranged {
-            let id = Self.sourceId(addonId: s.addonId, url: s.stream.url ?? "")
+            let id = Self.sourceId(titleKey: key, addonId: s.addonId, url: s.stream.url ?? "")
             guard seen.insert(id).inserted else { continue }
-            let resolved = ResolvedSource(id: id, source: s, details: SourceDetails.of(s.stream),
-                                          subtitles: (s.stream.subtitles ?? []) + e.subtitles)
-            known[id] = (key: "", source: resolved, at: Date())
+            // Subtitles that came with the stream are fetched under the stream addon's host rule.
+            let own = (s.stream.subtitles ?? []).map { sub -> SubtitleRef in
+                var sub = sub
+                sub.originHost = s.addonHost
+                return sub
+            }
+            let resolved = ResolvedSource(id: id, source: s, details: SourceDetails.of(s.stream), subtitles: own + e.subtitles)
+            known[id] = (key: key, source: resolved, at: Date())
             out.append(resolved)
         }
         return out

@@ -197,7 +197,7 @@ final class JellyfinAPITests: XCTestCase {
         var stream = StreamLink(url: "https://cdn.test/Film.2160p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos.mkv", name: "Addon\n4K", title: "Film 18.2 GB")
         stream.filename = "Film.2160p.WEB-DL.HDR10.HEVC.DDP5.1.Atmos.mkv"
         let sourced = SourcedStream(stream: stream, addonId: "a", addonName: "Addon", rank: 0)
-        let resolved = ResolvedSource(id: StreamResolver.sourceId(addonId: "a", url: stream.url!), source: sourced, details: SourceDetails.of(stream),
+        let resolved = ResolvedSource(id: StreamResolver.sourceId(titleKey: "movie:tt1", addonId: "a", url: stream.url!), source: sourced, details: SourceDetails.of(stream),
                                       subtitles: [SubtitleRef(url: "https://subs.test/1.srt", lang: "en")])
         let info = MediaSourceBuilder.info(resolved, probe: nil, itemId: "item", runtime: 72_000_000_000)
         let object = try JSONSerialization.jsonObject(with: JellyfinJSON.encode(info)) as! [String: Any]
@@ -222,6 +222,51 @@ final class JellyfinAPITests: XCTestCase {
         XCTAssertEqual(streams[1]["AudioSpatialFormat"] as? String, "DolbyAtmos")
         XCTAssertEqual(streams[2]["Language"] as? String, "eng")
         XCTAssertEqual(streams[2]["DeliveryMethod"] as? String, "External")
+    }
+
+    func testSubtitlesAndStreamsNeedSignIn() async {
+        let seeded = await seed()
+        let sub = await get("/Videos/\(seeded.movie.id)/abc/Subtitles/2/0/Stream.srt", token: nil)
+        XCTAssertEqual(sub.status, 401)
+        let stream = await get("/Videos/\(seeded.movie.id)/stream", ["static": "true"], token: nil)
+        XCTAssertEqual(stream.status, 401)
+        let download = await get("/Items/\(seeded.movie.id)/Download", token: nil)
+        XCTAssertEqual(download.status, 401)
+        // Signed in, a source id the server never found for this title is not fetched.
+        let (_, token) = await signIn()
+        let unknown = await get("/Videos/\(seeded.movie.id)/0123456789abcdef0123456789abcdef/Subtitles/2/0/Stream.srt", token: token)
+        XCTAssertEqual(unknown.status, 404)
+    }
+
+    func testProviderIdsAreReadInTheirCommonForms() {
+        XCTAssertEqual(Catalog.ProviderRef("imdb.tt0111161")?.provider, .imdb)
+        XCTAssertEqual(Catalog.ProviderRef("Imdb.tt0111161")?.value, "tt0111161")
+        XCTAssertEqual(Catalog.ProviderRef("IMDB:tt0111161")?.provider, .imdb)
+        XCTAssertEqual(Catalog.ProviderRef("tt0111161")?.provider, .imdb)
+        XCTAssertEqual(Catalog.ProviderRef("Tmdb.278")?.provider, .tmdb)
+        XCTAssertEqual(Catalog.ProviderRef("tvdb.81189")?.value, "81189")
+        XCTAssertNil(Catalog.ProviderRef("imdb.278"))
+        XCTAssertNil(Catalog.ProviderRef("tmdb.abc"))
+        XCTAssertNil(Catalog.ProviderRef("trakt.1"))
+    }
+
+    func testLookupByProviderIdFindsKnownTitlesWhateverTheirLibrary() async {
+        let (_, token) = await signIn()
+        let seeded = await seed()
+        for form in ["imdb.tt0111161", "Imdb.tt0111161", "IMDB.tt0111161"] {
+            let r = json(await get("/Items", ["AnyProviderIdEquals": form, "Recursive": "true", "IncludeItemTypes": "Movie"], token: token))
+            XCTAssertEqual((r["Items"] as? [[String: Any]])?.map { $0["Id"] as? String }, [seeded.movie.id], form)
+        }
+        let show = json(await get("/Items", ["AnyProviderIdEquals": "imdb.tt0944947", "IncludeItemTypes": "Series", "Recursive": "true"], token: token))
+        XCTAssertEqual((show["Items"] as? [[String: Any]])?.first?["Id"] as? String, seeded.show.id)
+        // The wrong kind, an id no addon can describe (there are none here), and a form not
+        // understood: an empty answer, not the whole library.
+        let wrongKind = json(await get("/Items", ["AnyProviderIdEquals": "imdb.tt0111161", "IncludeItemTypes": "Series"], token: token))
+        XCTAssertEqual(wrongKind["TotalRecordCount"] as? Int, 0)
+        let unknown = json(await get("/Items", ["AnyProviderIdEquals": "imdb.tt9999999", "IncludeItemTypes": "Movie"], token: token))
+        XCTAssertEqual(unknown["TotalRecordCount"] as? Int, 0)
+        let nonsense = json(await get("/Items", ["AnyProviderIdEquals": "trakt.1", "Recursive": "true"], token: token))
+        XCTAssertEqual(nonsense["TotalRecordCount"] as? Int, 0)
     }
 
     func testClientHeaderParsing() {

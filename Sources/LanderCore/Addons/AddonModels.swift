@@ -404,6 +404,9 @@ public struct SubtitleRef: Codable, Hashable, Sendable {
     public var label: String?
     /// Marked by the addon as for the deaf or hard of hearing.
     public var hearingImpaired: Bool?
+    /// The host of the addon that gave this subtitle (its own files may be on a home address).
+    /// Set by Lander, never read from the addon.
+    public var originHost: String?
 
     enum CodingKeys: String, CodingKey { case id, url, lang, label, hearingImpaired }
 
@@ -519,14 +522,18 @@ public struct SourcedStream: Hashable, Sendable, Identifiable {
     public var addonName: String
     /// Its place in its addon's list, which the addon chose.
     public var rank: Int
+    /// The host of the addon's own link: the one home or local address its files may be fetched
+    /// from by Lander (`OutboundGuard`).
+    public var addonHost: String?
 
     public var id: String { "\(addonId)#\(rank)" }
 
-    public init(stream: StreamLink, addonId: String, addonName: String, rank: Int) {
+    public init(stream: StreamLink, addonId: String, addonName: String, rank: Int, addonHost: String? = nil) {
         self.stream = stream
         self.addonId = addonId
         self.addonName = addonName
         self.rank = rank
+        self.addonHost = addonHost
     }
 }
 

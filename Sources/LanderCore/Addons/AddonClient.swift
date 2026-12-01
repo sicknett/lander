@@ -69,7 +69,8 @@ public actor AddonClient {
         if let hit = kept[url], hit.until > Date() { return hit.data }
         if let running = asking[url] { return try await running.value }
         let http = self.http
-        let task = Task<Data, Error> { try await http.get(url, timeout: timeout) }
+        // An addon's own resources may be on its own (home) host; a redirect anywhere else private is refused.
+        let task = Task<Data, Error> { try await http.get(url, timeout: timeout, limit: Limits.json, destination: .outside(allowedHost: url.host)) }
         asking[url] = task
         defer { asking[url] = nil }
         let data = try await task.value
@@ -178,7 +179,10 @@ public actor AddonClient {
     public func streams(_ addon: InstalledAddon, type: String, id: String, timeout: TimeInterval) async throws -> [SourcedStream] {
         guard let url = Self.resourceURL(addon, .stream, type: type, id: id) else { return [] }
         let answer = try JSONDecoder().decode(Streams.self, from: try await fetch(url, keepFor: 0, timeout: timeout))
-        return answer.streams.enumerated().map { SourcedStream(stream: $1, addonId: addon.manifest.id, addonName: addon.manifest.name, rank: $0) }
+        let host = OutboundGuard.host(of: addon.url)
+        return answer.streams.enumerated().map {
+            SourcedStream(stream: $1, addonId: addon.manifest.id, addonName: addon.manifest.name, rank: $0, addonHost: host)
+        }
     }
 
     public func subtitles(_ addon: InstalledAddon, type: String, id: String, for stream: StreamLink?) async -> [SubtitleRef] {
@@ -188,6 +192,11 @@ public actor AddonClient {
         if let filename = stream?.filename { extra.append(("filename", filename)) }
         guard let url = Self.resourceURL(addon, .subtitles, type: type, id: id, extra: extra),
               let data = try? await fetch(url, keepFor: 1800, timeout: 10) else { return [] }
-        return (try? JSONDecoder().decode(Subtitles.self, from: data))?.subtitles ?? []
+        let host = OutboundGuard.host(of: addon.url)
+        return ((try? JSONDecoder().decode(Subtitles.self, from: data))?.subtitles ?? []).map {
+            var s = $0
+            s.originHost = host
+            return s
+        }
     }
 }

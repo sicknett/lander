@@ -40,6 +40,13 @@ final class ReadingTests: XCTestCase {
         XCTAssertEqual(MetaReading.merge(meta, into: nil, full: false).key, "movie:tt0133093")
     }
 
+    func testAShowIsWhatHasSeasons() throws {
+        let show = try JSONDecoder().decode(Meta.self, from: Data(#"{"id":"tt1","type":"movie","name":"S","videos":[{"id":"tt1:1:1","season":1,"episode":1}]}"#.utf8))
+        let film = try JSONDecoder().decode(Meta.self, from: Data(#"{"id":"tt2","type":"movie","name":"F"}"#.utf8))
+        XCTAssertTrue(Catalog.looksLikeSeries(show), "an addon may call a show a film; its seasons say otherwise")
+        XCTAssertFalse(Catalog.looksLikeSeries(film))
+    }
+
     func testMatroskaTracksAreRead() throws {
         let path = "/Users/hunter/Documents/rove/apple/Rove/build/work/media/test.mkv"
         guard let handle = FileHandle(forReadingAtPath: path) else { throw XCTSkip("the test video is not on this machine") }

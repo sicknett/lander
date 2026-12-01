@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Install Lander</title>
+<style>
+:root {
+  --ink: #1b1e23;
+  --ink2: #4f5763;
+  --ink3: #7a838f;
+  --line: #dde2e0;
+  --soft: #f3f6f4;
+  --accent: #2f6f57;
+  --accent-soft: #e5f0eb;
+  --warn: #8a5a00;
+  --warn-soft: #fdf3dc;
+  --code-bg: #f2f4f6;
+}
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body {
+  margin: 0; background: #fff; color: var(--ink);
+  font: 13.5px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+}
+.page { break-before: page; }
+.page:first-of-type { break-before: auto; }
+
+h1 { font-size: 30px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 6px; }
+h1 .num { display: inline-block; color: var(--accent); margin-right: 10px; }
+.lede { font-size: 15.5px; color: var(--ink2); margin: 0 0 22px; max-width: 600px; }
+h2 { font-size: 19px; letter-spacing: -0.01em; margin: 30px 0 8px; break-after: avoid; }
+h3 { font-size: 15px; margin: 20px 0 6px; break-after: avoid; }
+p { margin: 0 0 10px; }
+a { color: var(--accent); text-decoration: none; }
+strong { font-weight: 650; }
+ul, ol { margin: 0 0 12px; padding-left: 22px; }
+li { margin: 0 0 6px; }
+
+/* Numbered steps with a round number */
+ol.steps { list-style: none; counter-reset: step; padding-left: 0; }
+ol.steps > li { counter-increment: step; position: relative; padding-left: 36px; margin-bottom: 12px; break-inside: avoid; }
+.note, .tip, .warn, .how > div, ul > li, p { break-inside: avoid; }
+/* Keep a heading with what follows: it reserves room below itself, so it moves to the next page
+   rather than sitting alone at the bottom. */
+h2, h3 { break-inside: avoid; }
+h2::after, h3::after { content: ""; display: block; height: 130px; margin-bottom: -130px; }
+ol.steps > li::before {
+  content: counter(step); position: absolute; left: 0; top: -1px;
+  width: 24px; height: 24px; border-radius: 12px; background: var(--accent); color: #fff;
+  font-weight: 700; font-size: 12.5px; line-height: 24px; text-align: center;
+}
+
+/* Platform tags */
+.tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  padding: 3px 9px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); vertical-align: 3px; margin-right: 8px; }
+
+/* Command to copy */
+.cmd { margin: 8px 0 14px; break-inside: avoid; }
+.cmd .label { font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink3);
+  margin: 0 0 4px 2px; }
+.cmd pre { border: 1px solid var(--line); border-radius: 10px; background: var(--code-bg); }
+.cmd pre.tight { font-size: 9.6px; }
+.cmd pre { margin: 0; padding: 10px 14px 11px; font: 12.5px/1.55 "SF Mono", Menlo, Consolas, monospace;
+  white-space: pre; color: #12161b; font-variant-ligatures: none; }
+code { font: 0.92em "SF Mono", Menlo, Consolas, monospace; background: var(--code-bg); border: 1px solid var(--line);
+  padding: 1px 5px; border-radius: 5px; white-space: nowrap; font-variant-ligatures: none; }
+
+/* Illustrated terminal window */
+figure { margin: 10px 0 18px; break-inside: avoid; }
+figcaption { font-size: 11.5px; color: var(--ink3); margin-top: 6px; }
+figcaption b { color: var(--ink2); }
+.term { background: #1d2127; border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px #12151a; }
+.term .bar { height: 26px; background: #2b3038; display: flex; align-items: center; padding: 0 10px; gap: 7px; position: relative; }
+.term .bar i { width: 11px; height: 11px; border-radius: 6px; display: block; }
+.term .bar i:nth-child(1) { background: #ff5f57; } .term .bar i:nth-child(2) { background: #febc2e; } .term .bar i:nth-child(3) { background: #28c840; }
+.term .bar span { position: absolute; left: 0; right: 0; text-align: center; font-size: 11px; color: #a9b0bb; }
+.term.win .bar { background: #2b2f36; justify-content: flex-end; }
+.term.win .bar i { display: none; }
+.term.win .bar span { text-align: left; left: 12px; }
+.term.win .bar b { color: #a9b0bb; font-weight: 400; font-size: 12px; margin-left: 18px; }
+.term pre { margin: 0; padding: 11px 14px 13px; font: 11.5px/1.55 "SF Mono", Menlo, Consolas, monospace; color: #c9d1d9;
+  white-space: pre-wrap; word-break: break-all; font-variant-ligatures: none; }
+.term .p { color: #7ee2a8; } .term .c { color: #ffffff; } .term .o { color: #a7b0bc; } .term .h { color: #ffd479; }
+
+/* Screenshots */
+.shot { display: block; width: 100%; border-radius: 10px; border: 1px solid #c9cfd6; }
+.shot.narrow { width: 72%; margin: 0 auto; }
+.shot.mid { width: 86%; margin: 0 auto; }
+.phones { display: flex; gap: 14px; justify-content: center; align-items: flex-start; }
+.phones figure { flex: 0 0 26%; margin: 0; }
+.phones .side { flex: 0 0 26%; font-size: 12.5px; padding-top: 4px; }
+.phones .side h2 { margin-top: 0; }
+.phones img { width: 100%; border-radius: 18px; border: 1px solid #c9cfd6; display: block; }
+.phones figcaption { text-align: center; }
+.tvshot { width: 68%; margin: 0 auto; border-radius: 8px; border: 1px solid #c9cfd6; display: block; }
+
+/* Notes */
+.note, .warn, .tip { border-radius: 10px; padding: 11px 14px; margin: 12px 0 16px; break-inside: avoid; font-size: 13px; }
+.note { background: var(--soft); border: 1px solid var(--line); }
+.tip { background: var(--accent-soft); border: 1px solid #cfe3d9; }
+.warn { background: var(--warn-soft); border: 1px solid #f0dfb3; }
+.note b:first-child, .tip b:first-child, .warn b:first-child { display: block; margin-bottom: 2px; }
+.warn b:first-child { color: var(--warn); }
+.tip b:first-child { color: var(--accent); }
+
+table { border-collapse: collapse; width: 100%; margin: 6px 0 16px; font-size: 12.5px; }
+tr { break-inside: avoid; }
+td, th { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink3); font-weight: 700; }
+td:first-child { white-space: nowrap; }
+.keep { break-inside: avoid; }
+
+/* Cover */
+.cover { padding-top: 40px; }
+.brand { display: flex; align-items: center; gap: 14px; margin-bottom: 34px; }
+.brand .mark { width: 52px; height: 52px; border-radius: 13px; background: linear-gradient(145deg, #3f8a6d, #1f4f3e);
+  display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 800; font-size: 26px; }
+.brand .name { font-size: 15px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--ink2); }
+.cover h1 { font-size: 44px; margin-bottom: 10px; }
+.cover .lede { font-size: 18px; margin-bottom: 30px; }
+.toc { list-style: none; padding: 0; margin: 0 0 26px; border-top: 1px solid var(--line); }
+.toc li { display: flex; gap: 14px; padding: 10px 0; border-bottom: 1px solid var(--line); margin: 0; }
+.toc .n { color: var(--accent); font-weight: 700; width: 18px; }
+.toc .t { font-weight: 600; }
+.toc .d { color: var(--ink3); margin-left: auto; font-size: 12.5px; }
+.how { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.how > div { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; font-size: 12.5px; }
+.how .sample-cmd { font: 11.5px "SF Mono", Menlo, monospace; background: var(--code-bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; margin-top: 6px; }
+.how .sample-term { font: 11.5px "SF Mono", Menlo, monospace; background: #1d2127; color: #a7b0bc; border-radius: 6px; padding: 5px 8px; margin-top: 6px; }
+
+.ref td:first-child { white-space: normal; width: 34%; font-weight: 600; }
+.ref code { white-space: normal; }
+.small { font-size: 12px; color: var(--ink2); }
+</style>
+</head>
+<body>
+
+<!-- ============================ COVER ============================ -->
+<section class="page cover">
+  <div class="brand"><div class="mark">L</div><div class="name">Lander</div></div>
+  <h1>Install Lander</h1>
+  <p class="lede">Your own media server at home, ready for your TV and phone in about 15 minutes. No experience needed: you copy a few commands, paste them, and click through a short setup page.</p>
+
+  <ol class="toc">
+    <li><span class="n">1</span><span class="t">Before you start</span><span class="d">What Lander is, what you need</span></li>
+    <li><span class="n">2</span><span class="t">Install Docker</span><span class="d">Mac, Windows, Linux</span></li>
+    <li><span class="n">3</span><span class="t">Start Lander</span><span class="d">One command to paste</span></li>
+    <li><span class="n">4</span><span class="t">Set up Lander in your browser</span><span class="d">Admin, addons, libraries</span></li>
+    <li><span class="n">5</span><span class="t">Find your computer's address</span><span class="d">So the TV can find it</span></li>
+    <li><span class="n">6</span><span class="t">Connect ROVE</span><span class="d">Apple TV, iPhone, other apps</span></li>
+    <li><span class="n">7</span><span class="t">Looking after Lander</span><span class="d">Update, stop, back up, remove</span></li>
+    <li><span class="n">8</span><span class="t">If something goes wrong</span><span class="d">Common problems, plain fixes</span></li>
+    <li><span class="n">&#9733;</span><span class="t">Quick reference</span><span class="d">Every command on one page</span></li>
+  </ol>
+
+  <h3>How to read this guide</h3>
+  <div class="how">
+    <div><strong>Light grey boxes are commands.</strong> Select all the text inside the box, copy it, paste it into your Terminal or PowerShell window and press Return (Enter on Windows).
+      <div class="sample-cmd">docker --version</div></div>
+    <div><strong>Dark windows show what you'll see.</strong> They are drawings of a Terminal window, so you know what a good result looks like. Your numbers and dates will differ.
+      <div class="sample-term">Docker version 28.5.1, build e180ab8</div></div>
+  </div>
+</section>
+
+<!-- ============================ 1 ============================ -->
+<section class="page">
+  <h1><span class="num">1</span>Before you start</h1>
+  <p class="lede">Lander is a small media server you run on your own computer at home. Your TV and phone apps connect to it as if it were a Jellyfin server, and it fills your libraries from the addons you choose.</p>
+
+  <h2>What you need</h2>
+  <ul>
+    <li><strong>A computer that stays on</strong> while you watch: a Mac, a Windows PC, a Linux computer or a NAS (a network storage box). It must have an Intel or AMD processor, or be a Mac with an Apple chip.</li>
+    <li><strong>About 200 MB of memory</strong> for Lander itself. On a Mac or PC, Docker Desktop needs a couple of gigabytes more while it runs.</li>
+    <li><strong>Docker</strong>, a free program. Part 2 shows how to install it.</li>
+    <li><strong>Your TV or phone on the same home network</strong> (the same Wi-Fi or router) as the computer.</li>
+    <li><strong>ROVE</strong>, or another app that can connect to a Jellyfin server.</li>
+  </ul>
+
+  <div class="note"><b>Lander can't run on a Raspberry Pi or an ARM-based NAS yet.</b>
+  If you're not sure which kind of NAS you have, search for its model name and "CPU". Intel, AMD or "x86-64" will work.</div>
+
+  <h2>Words you'll meet</h2>
+  <table>
+    <tr><th>Word</th><th>What it means</th></tr>
+    <tr><td><strong>Terminal</strong></td><td>A window where you type commands. On a Mac it's called Terminal. On Windows you'll use PowerShell. On Linux it's often called a shell or terminal.</td></tr>
+    <tr><td><strong>Docker</strong></td><td>A free program that runs apps in sealed boxes, so Lander needs nothing else installed on your computer.</td></tr>
+    <tr><td><strong>Container</strong></td><td>One of those boxes. Lander's box is called <code>lander</code>.</td></tr>
+    <tr><td><strong>Volume</strong></td><td>A storage drawer that Docker keeps for Lander. Ours is called <code>lander-data</code>. It holds your users, addons and settings, and it stays when you update Lander.</td></tr>
+    <tr><td><strong>Address and port</strong></td><td>Like a street address and a door number. Your computer has an address on your home network, such as <code>192.168.1.20</code>. Lander answers at door number (port) <code>8096</code>. Together: <code>http://192.168.1.20:8096</code>.</td></tr>
+    <tr><td><strong>Admin page</strong></td><td>Lander's settings page. You open it in a web browser.</td></tr>
+    <tr><td><strong>Addon</strong></td><td>A link that gives Lander lists of films and shows, details about them, or places to play them from.</td></tr>
+  </table>
+
+</section>
+
+<!-- ============================ 2 ============================ -->
+<section class="page">
+  <h1><span class="num">2</span>Install Docker</h1>
+  <p class="lede">Docker runs Lander for you. Follow the part for your computer, then check that it works. If Docker is already installed, skip to Part 3.</p>
+  <div class="note"><b>Using a NAS?</b>
+  Most NAS systems have Docker built in, under a name such as Container Manager (Synology), Container Station (QNAP) or Apps (Unraid, TrueNAS). Install it from your NAS's app centre, then go to the NAS part of Part 3.</div>
+
+  <h2><span class="tag">Mac</span>Docker Desktop</h2>
+  <ol class="steps">
+    <li>Go to <a href="https://www.docker.com/products/docker-desktop/">docker.com/products/docker-desktop</a> and download <strong>Docker Desktop for Mac</strong>. Pick <strong>Apple silicon</strong> if your Mac has an Apple chip, or <strong>Intel chip</strong> if not. (Not sure? Click the Apple menu, then <strong>About This Mac</strong>, and look at the line called Chip or Processor.)</li>
+    <li>Open the downloaded file, <strong>Docker.dmg</strong>, and drag the Docker icon into the <strong>Applications</strong> folder.</li>
+    <li>Open <strong>Docker</strong> from Applications. Accept the terms. You don't need a Docker account: choose to skip or continue without signing in.</li>
+    <li>Wait until Docker Desktop shows that the engine is running. A small whale icon stays in the menu bar at the top of your screen.</li>
+    <li>So Lander comes back by itself after a restart: open Docker Desktop's <strong>Settings</strong> (the gear), then <strong>General</strong>, and turn on <strong>Start Docker Desktop when you sign in to your computer</strong>.</li>
+    <li>Open <strong>Terminal</strong>: press <strong>Command + Space</strong>, type <strong>Terminal</strong> and press Return. Paste this and press Return:
+      <div class="cmd"><div class="label">Copy and paste</div><pre>docker --version</pre></div></li>
+  </ol>
+  <figure class="keep">
+    <div class="term"><div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+<pre><span class="p">~ %</span> <span class="c">docker --version</span>
+<span class="o">Docker version 28.5.1, build e180ab8</span></pre></div>
+    <figcaption><b>What you'll see.</b> Any version number is fine.</figcaption>
+  </figure>
+  <p class="small">Docker's own instructions: <a href="https://docs.docker.com/desktop/setup/install/mac-install/">docs.docker.com/desktop/setup/install/mac-install</a></p>
+
+  <h2><span class="tag">Windows</span>Docker Desktop</h2>
+  <ol class="steps">
+    <li>Go to <a href="https://www.docker.com/products/docker-desktop/">docker.com/products/docker-desktop</a> and download <strong>Docker Desktop for Windows</strong>. Most PCs need the <strong>AMD64</strong> version.</li>
+    <li>Open <strong>Docker Desktop Installer.exe</strong>. When it asks, leave <strong>Use WSL 2</strong> ticked. WSL is a part of Windows that lets Docker run Linux programs; the installer sets it up for you. Restart your PC if it asks you to.</li>
+    <li>Open <strong>Docker Desktop</strong> from the Start menu. Accept the terms and skip signing in. If it says WSL needs an update, follow its button or message, then open Docker Desktop again.</li>
+    <li>Wait until Docker Desktop shows that the engine is running.</li>
+    <li>In Docker Desktop's <strong>Settings</strong> (the gear), then <strong>General</strong>, turn on <strong>Start Docker Desktop when you sign in to your computer</strong>.</li>
+    <li>Open <strong>PowerShell</strong>: click Start, type <strong>PowerShell</strong> and open <strong>Windows PowerShell</strong>. Paste this (right-click inside the window, or press Ctrl + V) and press Enter. You should see a Docker version number, as on the Mac:
+      <div class="cmd"><div class="label">Copy and paste</div><pre>docker --version</pre></div></li>
+  </ol>
+  <p class="small">Docker's own instructions: <a href="https://docs.docker.com/desktop/setup/install/windows-install/">docs.docker.com/desktop/setup/install/windows-install</a></p>
+
+  <h2><span class="tag">Linux</span>Docker Engine</h2>
+  <ol class="steps">
+    <li>Open a terminal on the Linux computer (or connect to it with SSH).</li>
+    <li>Paste this. It downloads Docker's official install script and runs it. It will ask for your password.
+      <div class="cmd"><div class="label">Copy and paste</div><pre>curl -fsSL https://get.docker.com | sh</pre></div></li>
+    <li>Let your user run Docker without typing <code>sudo</code> each time. Paste this, then <strong>log out and back in</strong>:
+      <div class="cmd"><div class="label">Copy and paste</div><pre>sudo usermod -aG docker $USER</pre></div>
+      <span class="small">If you skip this step, put <code>sudo</code> in front of every <code>docker</code> command in this guide. Then check it works with <code>docker --version</code>. Docker starts by itself when the computer starts. Docker's own instructions: <a href="https://docs.docker.com/engine/install/">docs.docker.com/engine/install</a></span></li>
+  </ol>
+
+</section>
+
+<!-- ============================ 3 ============================ -->
+<section class="page">
+  <h1><span class="num">3</span>Start Lander</h1>
+  <p class="lede">One command downloads Lander and starts it. It keeps running in the background, and comes back by itself after a restart.</p>
+
+  <h2><span class="tag">Mac</span>In Terminal</h2>
+  <p>Copy the whole box, all four lines, paste it into Terminal and press Return.</p>
+  <div class="cmd"><div class="label">Copy and paste</div><pre>docker run -d --name lander --restart unless-stopped \
+  --platform linux/amd64 \
+  -p 8096:8096 -v lander-data:/data \
+  ghcr.io/sicknett/lander:latest</pre></div>
+  <figure>
+    <div class="term"><div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+<pre><span class="p">~ %</span> <span class="c">docker run -d --name lander --restart unless-stopped \
+&gt;   --platform linux/amd64 \
+&gt;   -p 8096:8096 -v lander-data:/data \
+&gt;   ghcr.io/sicknett/lander:latest</span>
+<span class="o">Unable to find image 'ghcr.io/sicknett/lander:latest' locally
+latest: Pulling from sicknett/lander
+4b3ffd8ccb52: Pull complete
+6f1a2c0d9e7b: Pull complete
+b2c94e1f0a33: Pull complete
+Digest: sha256:9d0c4a5e2f…
+Status: Downloaded newer image for ghcr.io/sicknett/lander:latest
+3f9c2a1e8b7d5c4f0e6a2b1d9c8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e</span></pre></div>
+    <figcaption><b>What you'll see.</b> The download takes a minute. The long string of letters and numbers at the end means Lander has started.</figcaption>
+  </figure>
+
+  <h2><span class="tag">Windows</span>In PowerShell</h2>
+  <p>Copy the whole box, all three lines, paste it into PowerShell and press Enter. In PowerShell the <code>`</code> mark at the end of a line means "the command carries on below". If you type the command yourself, you can put it all on one line and leave the <code>`</code> marks out.</p>
+  <div class="cmd"><div class="label">Copy and paste</div><pre>docker run -d --name lander --restart unless-stopped `
+  -p 8096:8096 -v lander-data:/data `
+  ghcr.io/sicknett/lander:latest</pre></div>
+  <p class="small">You'll see the same kind of download lines as on the Mac, ending with a long string of letters and numbers.</p>
+
+  <h2><span class="tag">Linux</span>In a terminal</h2>
+  <div class="cmd"><div class="label">Copy and paste</div><pre>docker run -d --name lander --restart unless-stopped \
+  -p 8096:8096 -v lander-data:/data \
+  ghcr.io/sicknett/lander:latest</pre></div>
+
+  <h3>What the command means</h3>
+  <table>
+    <tr><th>Part</th><th>What it does</th></tr>
+    <tr><td><code>docker run -d</code></td><td>Start a container and keep it running in the background.</td></tr>
+    <tr><td><code>--name lander</code></td><td>Call the container "lander", so later commands can find it.</td></tr>
+    <tr><td><code>--restart unless-stopped</code></td><td>Start Lander again after a restart, unless you stopped it yourself.</td></tr>
+    <tr><td><code>--platform linux/amd64</code></td><td>Mac only. Runs the Intel version of Lander, which Docker Desktop handles on every Mac.</td></tr>
+    <tr><td><code>-p 8096:8096</code></td><td>Open door number 8096 on your computer and lead it to Lander.</td></tr>
+    <tr><td><code>-v lander-data:/data</code></td><td>Keep Lander's settings in the storage drawer called lander-data.</td></tr>
+    <tr><td><code>ghcr.io/sicknett/lander:latest</code></td><td>Which program to download: the newest Lander.</td></tr>
+  </table>
+
+  <h2>Check that Lander is running</h2>
+  <p>This shows Lander's own messages. It works the same on Mac, Windows and Linux.</p>
+  <div class="cmd"><div class="label">Copy and paste</div><pre>docker logs lander</pre></div>
+  <figure>
+    <div class="term"><div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+<pre><span class="p">~ %</span> <span class="c">docker logs lander</span>
+<span class="o">2026-12-01T17:18:38Z info Lander 0.1.0 answering on 0.0.0.0:8096, data in /data
+2026-12-01T17:18:38Z info Lander: [HummingbirdCore] Server started and listening on 0.0.0.0:8096</span></pre></div>
+    <figcaption><b>What you'll see.</b> "answering on … 8096" means it's ready. If you see an error instead, look in Part 8.</figcaption>
+  </figure>
+
+  <h2><span class="tag">NAS</span>With Docker Compose</h2>
+  <p>On a NAS you usually paste a short settings file instead of a command. In your NAS's Docker app, look for <strong>Project</strong>, <strong>Stack</strong> or <strong>Compose</strong>, choose to create one, name it <strong>lander</strong>, and paste this:</p>
+  <div class="cmd"><div class="label">Copy and paste (docker-compose.yml)</div><pre>services:
+  lander:
+    image: ghcr.io/sicknett/lander:latest
+    container_name: lander
+    restart: unless-stopped
+    ports:
+      - "8096:8096"
+    volumes:
+      - lander-data:/data
+
+volumes:
+  lander-data:</pre></div>
+  <p>Then start (or "deploy" or "build") the project. On a Linux computer you can do the same from a terminal: save the text above as <code>docker-compose.yml</code> in a new folder, open that folder in the terminal, and run:</p>
+  <div class="cmd"><div class="label">Copy and paste</div><pre>docker compose up -d</pre></div>
+  <div class="note"><b>Keep the spaces exactly as shown.</b>
+  In this kind of file, the spaces at the start of each line matter. Copy the whole box rather than typing it.</div>
+</section>
+
+<!-- ============================ 4 ============================ -->
+<section class="page">
+  <h1><span class="num">4</span>Set up Lander in your browser</h1>
+  <p class="lede">The first time you open Lander, it asks you to make the admin account. Then you add addons and choose libraries.</p>
+
+  <h2>Open the admin page</h2>
+  <p>On the computer that runs Lander, open Safari, Chrome, Edge or Firefox and go to:</p>
+  <div class="cmd"><div class="label">Type in your browser's address bar</div><pre>http://localhost:8096</pre></div>
+  <p class="small">"localhost" means "this computer". On a NAS or a Linux computer without a screen, use its address from Part 5 instead, for example <code>http://192.168.1.20:8096</code>, from any other computer at home.</p>
+
+  <h2>Make the admin account</h2>
+  <ol class="steps">
+    <li>Type a <strong>Name</strong> for yourself, for example your first name.</li>
+    <li>Choose a <strong>Password</strong>. Lander needs at least four characters; a longer one is safer. <strong>Write it down</strong>: you'll need it in your apps too.</li>
+    <li>Click <strong>Create admin</strong>.</li>
+  </ol>
+  <figure>
+    <img class="shot narrow" src="images/01-setup-crop.png" alt="Lander's Welcome page with Name and Password and a Create admin button">
+    <figcaption><b>Screenshot.</b> Lander's first-start page.</figcaption>
+  </figure>
+
+  <h2>The admin page</h2>
+  <p>After you create the admin, you're signed in and see the admin page. At first it's empty.</p>
+  <figure>
+    <img class="shot mid" src="images/02-dashboard-empty.png" alt="Lander's admin page with Connect an app, Addons and Libraries sections, all empty">
+    <figcaption><b>Screenshot.</b> The top of the admin page on a fresh Lander. Further down are Sources, Server and Users.</figcaption>
+  </figure>
+  <div class="note"><b>About "Connect an app".</b>
+  This box shows the address you used to open the page. <code>localhost</code> only works on the computer itself. For your TV and phone you'll use the computer's home-network address from Part 5.</div>
+
+  <h2>Add an addon</h2>
+  <p>Addons are links that end in <code>manifest.json</code>. Lander reads them to fill your libraries. To start, add Cinemeta, a free addon with popular films and shows and their details.</p>
+  <ol class="steps">
+    <li>In <strong>Addons</strong>, click in the box and paste this link:
+      <div class="cmd"><div class="label">Copy and paste</div><pre>https://v3-cinemeta.strem.io/manifest.json</pre></div></li>
+    <li>Click <strong>Add</strong>. After a moment Lander says <strong>Added Cinemeta</strong> and lists its catalogues.</li>
+  </ol>
+  <figure>
+    <img class="shot" src="images/03-addon-link.png" alt="The Addons box with the Cinemeta link pasted in">
+    <figcaption><b>Screenshot.</b> The link pasted in, ready to click Add.</figcaption>
+  </figure>
+  <figure>
+    <img class="shot" src="images/04-addon-added.png" alt="Cinemeta added, with its catalogues shown as buttons">
+    <figcaption><b>Screenshot.</b> Cinemeta added. Each rounded button is a catalogue: a list of titles.</figcaption>
+  </figure>
+
+  <h2>Choose your libraries</h2>
+  <ol class="steps">
+    <li>Click the catalogues you want as libraries in your apps, for example <strong>Popular · Films</strong> and <strong>Popular · Shows</strong>. Each one gets a tick. Greyed-out ones can't be libraries.</li>
+    <li>They appear under <strong>Libraries</strong>. Lander reads each one in the background; after a minute you'll see how many titles it holds.</li>
+    <li>To change the order your apps show them in, use <strong>Up</strong> and <strong>Down</strong>. To rename one, click its name and type.</li>
+  </ol>
+  <figure>
+    <img class="shot" src="images/05-addon-libraries.png" alt="Popular Films and Popular Shows ticked">
+    <figcaption><b>Screenshot.</b> Two catalogues chosen.</figcaption>
+  </figure>
+  <figure>
+    <img class="shot" src="images/06-libraries.png" alt="Libraries list with Popular Films and Popular Shows, 200 titles each">
+    <figcaption><b>Screenshot.</b> The two libraries, each read and holding 200 titles.</figcaption>
+  </figure>
+
+  <div class="note"><b>Cinemeta gives lists and details, not video.</b>
+  To play titles, Lander also needs an addon that provides sources. Add it the same way, by pasting its link. Lander asks addons in the order they're listed, and you can change that order with Up and Down.</div>
+
+  <h2>Optional: a TMDB key for richer details</h2>
+  <p>TMDB is a free film and TV database. With a TMDB key, Lander can add more artwork, cast and descriptions, in your language.</p>
+  <ol class="steps">
+    <li>Make a free account at <a href="https://www.themoviedb.org/">themoviedb.org</a>, then open your account's <strong>Settings</strong>, then <strong>API</strong>, and ask for a key.</li>
+    <li>Copy the <strong>API Read Access Token</strong> (or the shorter <strong>API Key</strong>; either works).</li>
+    <li>In Lander's admin page, scroll to <strong>Server</strong>, paste it into <strong>TMDB key</strong> and click <strong>Save</strong>. Lander checks the key with TMDB before keeping it.</li>
+  </ol>
+  <figure>
+    <img class="shot" src="images/07-server.png" alt="Server section with Name shown in apps, TMDB key, and other settings">
+    <figcaption><b>Screenshot.</b> The Server section. "Name shown in apps" is the name your TV and phone will show for this server.</figcaption>
+  </figure>
+
+  <h2>Add the rest of the family</h2>
+  <p>Each person can have their own user, with their own progress, favourites and Continue Watching. In <strong>Users</strong>, type a name and password and click <strong>Add user</strong>. Only tick <strong>Admin</strong> for people who should change Lander's settings.</p>
+  <figure>
+    <img class="shot" src="images/08-users.png" alt="Users section with the admin user and a form to add another">
+    <figcaption><b>Screenshot.</b> The Users section, about to add a second user.</figcaption>
+  </figure>
+  <div class="tip"><b>Make a spare admin.</b>
+  Add a second user with Admin ticked and keep its password somewhere safe. If you ever forget your own password, the spare admin can set a new one for you (see Part 8).</div>
+</section>
+
+<!-- ============================ 5 ============================ -->
+<section class="page">
+  <h1><span class="num">5</span>Find your computer's address</h1>
+  <p class="lede">Your TV and phone reach Lander through the computer's address on your home network. It usually starts with <strong>192.168.</strong> or <strong>10.</strong> You only need to find it once.</p>
+
+  <h2><span class="tag">Mac</span></h2>
+  <p>Open <strong>System Settings</strong>, click <strong>Wi-Fi</strong>, then the <strong>Details…</strong> button next to the network you're connected to. Under <strong>TCP/IP</strong>, the <strong>IP address</strong> line is your address. (If your Mac uses a cable, look under <strong>Network</strong>, then <strong>Ethernet</strong>, then <strong>Details…</strong>.)</p>
+  <p>Or paste this into Terminal:</p>
+  <div class="cmd"><div class="label">Copy and paste</div><pre>ipconfig getifaddr en0</pre></div>
+  <figure class="keep">
+    <div class="term"><div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+<pre><span class="p">~ %</span> <span class="c">ipconfig getifaddr en0</span>
+<span class="h">192.168.1.20</span></pre></div>
+    <figcaption><b>What you'll see.</b> Your own address. If nothing appears, try <code>ipconfig getifaddr en1</code>.</figcaption>
+  </figure>
+
+  <h2><span class="tag">Windows</span></h2>
+  <p>Paste this into PowerShell:</p>
+  <div class="cmd"><div class="label">Copy and paste</div><pre>ipconfig</pre></div>
+  <figure class="keep">
+    <div class="term win"><div class="bar"><span>Windows PowerShell</span><b>&#8212;</b><b>&#9744;</b><b>&#10005;</b></div>
+<pre><span class="p">PS C:\Users\sam&gt;</span> <span class="c">ipconfig</span>
+<span class="o">
+Windows IP Configuration
+
+Wireless LAN adapter Wi-Fi:
+
+   IPv4 Address. . . . . . . . . . . : </span><span class="h">192.168.1.20</span><span class="o">
+   Default Gateway . . . . . . . . . : 192.168.1.1
+
+Ethernet adapter vEthernet (WSL):
+
+   IPv4 Address. . . . . . . . . . . : 172.24.160.1</span></pre></div>
+    <figcaption><b>What you'll see.</b> Use the <b>IPv4 Address</b> under "Wi-Fi" (or "Ethernet" if the PC uses a cable). Ignore entries that say WSL or vEthernet; they belong to Docker.</figcaption>
+  </figure>
+
+  <h2><span class="tag">Linux</span></h2>
+  <div class="cmd"><div class="label">Copy and paste</div><pre>hostname -I</pre></div>
+  <figure class="keep">
+    <div class="term"><div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
+<pre><span class="p">sam@media:~$</span> <span class="c">hostname -I</span>
+<span class="h">192.168.1.20</span><span class="o"> 172.17.0.1</span></pre></div>
+    <figcaption><b>What you'll see.</b> Use the first address. Addresses starting with 172.17 belong to Docker.</figcaption>
+  </figure>
+
+  <h2><span class="tag">NAS</span></h2>
+  <p>It's the address you already use to open your NAS's own settings page in a browser, for example <code>http://192.168.1.30:5000</code>. Use the part before the colon.</p>
+
+  <h2>Test it from your phone</h2>
+  <p>On your phone, connected to your home Wi-Fi, open the web browser and go to your address with <code>:8096</code> at the end, for example <code>http://192.168.1.20:8096</code>. If Lander's sign-in page appears, your TV will find it too.</p>
+  <div class="tip"><b>Keep the address from changing.</b>
+  Your router hands out these addresses and may give the computer a new one some day. Most routers let you "reserve" an address for a device (often called <strong>DHCP reservation</strong>). It's worth doing once, so your TV never loses Lander.</div>
+  <div class="tip"><b>Keep Lander at home.</b>
+  This guide sets Lander up for your home network only. Don't open port 8096 on your router: that would put Lander on the internet for anyone to find.</div>
+</section>
+
+<!-- ============================ 6 ============================ -->
+<section class="page">
+  <h1><span class="num">6</span>Connect ROVE</h1>
+  <p class="lede">In ROVE, Lander is added as a <strong>Jellyfin</strong> server. You sign in with the Lander user you made in Part 4.</p>
+
+  <h2><span class="tag">Apple TV</span></h2>
+  <ol class="steps">
+    <li>Open ROVE, go to <strong>Settings</strong>, then <strong>Media servers</strong>.</li>
+    <li>Choose <strong>Add Jellyfin server</strong>.</li>
+  </ol>
+  <figure>
+    <img class="tvshot" src="images/rove-tv-1-servers.png" alt="ROVE on Apple TV: Media servers with Add Jellyfin server">
+    <figcaption><b>Screenshot.</b> ROVE on Apple TV: Settings, Media servers.</figcaption>
+  </figure>
+  <ol class="steps" start="3" style="counter-reset: step 2">
+    <li>In <strong>Local address</strong>, type your address from Part 5, starting with <code>http://</code> and ending with <code>:8096</code>, for example <code>http://192.168.1.20:8096</code>. Leave the remote address empty. Choose <strong>Continue</strong>.</li>
+  </ol>
+  <figure>
+    <img class="tvshot" src="images/rove-tv-2-form.png" alt="ROVE on Apple TV: the server address form">
+    <figcaption><b>Screenshot.</b> The address form. The grey example text shows the shape of the address.</figcaption>
+  </figure>
+  <ol class="steps" start="4" style="counter-reset: step 3">
+    <li>ROVE finds Lander and shows its name with <strong>Jellyfin</strong>. Type your Lander <strong>User name</strong> and <strong>Password</strong>, then choose <strong>Sign in</strong>.</li>
+  </ol>
+  <figure>
+    <img class="tvshot" src="images/rove-tv-3-signin.png" alt="ROVE on Apple TV: server found, user name and password fields">
+    <figcaption><b>Screenshot.</b> Lander found. In these pictures the address ends in 8097 because the computer used for them was already using 8096; yours will end in 8096.</figcaption>
+  </figure>
+  <ol class="steps" start="5" style="counter-reset: step 4">
+    <li>You're back on Media servers. Lander is listed with a green dot, <strong>Reachable on this network</strong>, and your libraries. They now appear across ROVE.</li>
+  </ol>
+  <figure>
+    <img class="tvshot" src="images/rove-tv-4-added.png" alt="ROVE on Apple TV: Lander listed as a Jellyfin server, reachable, with its libraries">
+    <figcaption><b>Screenshot.</b> Connected: user, libraries and address are shown under the server's name.</figcaption>
+  </figure>
+
+  <h2 class="page" style="margin-top:0"><span class="tag">iPhone and iPad</span></h2>
+  <p>The steps are the same. Open <strong>Settings</strong> in ROVE, then <strong>Media servers</strong>, then <strong>Add Jellyfin server</strong>.</p>
+  <div class="phones">
+    <figure><img src="images/rove-ph-0-settings.png" alt="ROVE Settings on iPhone with Media servers"><figcaption>1. Settings, then Media servers</figcaption></figure>
+    <figure><img src="images/rove-ph-1-servers.png" alt="Media servers on iPhone"><figcaption>2. Add Jellyfin server</figcaption></figure>
+    <figure><img src="images/rove-ph-2-form.png" alt="Address form on iPhone"><figcaption>3. Type the address, Continue</figcaption></figure>
+  </div>
+  <div class="phones" style="margin-top:16px">
+    <figure><img src="images/rove-ph-3-signin.png" alt="Sign in on iPhone"><figcaption>4. User name, password, Sign in</figcaption></figure>
+    <figure><img src="images/rove-ph-4-added.png" alt="Server added on iPhone"><figcaption>5. Connected</figcaption></figure>
+    <div class="side">
+      <h2>Other apps</h2>
+      <p>Any app that connects to Jellyfin works with Lander, for example <strong>Infuse</strong>, <strong>Swiftfin</strong> and the <strong>Jellyfin</strong> apps for TVs and phones.</p>
+      <p>In each, add a <strong>Jellyfin</strong> server, type the same address, and sign in with your Lander user.</p>
+    </div>
+  </div>
+  <p class="small" style="margin-top:10px"><b>Screenshots</b> of ROVE on iPhone.</p>
+</section>
+
+<!-- ============================ 7 ============================ -->
+<section class="page">
+  <h1><span class="num">7</span>Looking after Lander</h1>
+  <p class="lede">Everything here works the same in Terminal, PowerShell and a Linux shell. On Linux, put <code>sudo</code> in front if you skipped that step in Part 2.</p>
+
+  <h2>Update to the newest Lander</h2>
+  <p>Your users, addons, libraries and settings are kept in the lander-data drawer, so updating doesn't lose anything.</p>
+  <ol class="steps">
+    <li>Download the newest Lander:
+      <div class="cmd"><div class="label">Copy and paste</div><pre>docker pull ghcr.io/sicknett/lander:latest</pre></div></li>
+    <li>Remove the old container (not your data):
+      <div class="cmd"><div class="label">Copy and paste</div><pre>docker rm -f lander</pre></div></li>
+    <li>Paste the start command from Part 3 again, the same one you used the first time.</li>
+  </ol>
+  <p class="small"><span class="tag">NAS</span>With Docker Compose, pull and recreate in one go: in your NAS's Docker app choose to update or rebuild the project, or in the project's folder run <code>docker compose pull</code> and then <code>docker compose up -d</code>.</p>
+
+  <h2>Stop, start and restart</h2>
+  <table>
+    <tr><th>To</th><th>Paste</th></tr>
+    <tr><td>Stop Lander</td><td><code>docker stop lander</code></td></tr>
+    <tr><td>Start it again</td><td><code>docker start lander</code></td></tr>
+    <tr><td>Restart it</td><td><code>docker restart lander</code></td></tr>
+    <tr><td>See its messages</td><td><code>docker logs lander</code></td></tr>
+  </table>
+  <p class="small">You can also stop and start Lander from the <strong>Containers</strong> list in Docker Desktop.</p>
+
+  <h2>Back up</h2>
+  <p>This copies everything Lander keeps into a folder called <strong>lander-backup</strong>, in the folder your Terminal or PowerShell window is in (normally your home folder). Lander stops for a few seconds while it copies.</p>
+  <div class="cmd"><div class="label">Copy and paste, one line at a time</div><pre>docker stop lander
+docker cp lander:/data lander-backup
+docker start lander</pre></div>
+
+  <h3>Put a backup back</h3>
+  <p>Use this on a working Lander, for example after reinstalling. It replaces Lander's current settings with the backup. Run the four lines one at a time, from the folder that holds <strong>lander-backup</strong>:</p>
+  <div class="cmd"><div class="label">Copy and paste, one line at a time</div><pre class="tight">docker stop lander
+docker cp lander-backup/. lander:/data/
+docker run --rm -u 0 --entrypoint chown -v lander-data:/data ghcr.io/sicknett/lander -R 10001 /data
+docker start lander</pre></div>
+  <p class="small">The third line hands the copied files back to Lander so it can write to them. On a Mac it may print a note about "platform"; that's fine. If you back up again later, rename or move the old <strong>lander-backup</strong> folder first, or the new copy lands inside it.</p>
+
+  <h2>Remove Lander</h2>
+  <ol class="steps">
+    <li>Remove the container:
+      <div class="cmd"><div class="label">Copy and paste</div><pre>docker rm -f lander</pre></div></li>
+    <li>Only if you also want to delete all of Lander's settings, users and watch history for good:
+      <div class="cmd"><div class="label">Copy and paste</div><pre>docker volume rm lander-data</pre></div></li>
+    <li>To free the disk space Lander's download used:
+      <div class="cmd"><div class="label">Copy and paste</div><pre>docker image rm ghcr.io/sicknett/lander:latest</pre></div></li>
+  </ol>
+  <p class="small">After that you can uninstall Docker Desktop like any other app, if nothing else uses it.</p>
+</section>
+
+<!-- ============================ 8 ============================ -->
+<section class="page">
+  <h1><span class="num">8</span>If something goes wrong</h1>
+  <p class="lede">Find the message or problem you see, then follow the fix.</p>
+
+  <h3>"docker: command not found" or "'docker' is not recognized"</h3>
+  <p>Docker isn't installed yet, or the window was open before you installed it. Close Terminal or PowerShell, open it again, and try once more. If it still fails, go back to Part 2.</p>
+
+  <h3>"Cannot connect to the Docker daemon" or "error during connect"</h3>
+  <p>Docker Desktop isn't running. Open it, wait until it shows the engine is running, then try again.</p>
+
+  <h3>"port is already allocated" or "address already in use"</h3>
+  <p>Something else on the computer already uses door 8096, often another Jellyfin or Emby server. Use a different door, for example 8097. First remove the half-started container, then start Lander with <code>-p 8097:8096</code> instead of <code>-p 8096:8096</code>:</p>
+  <div class="cmd"><div class="label">Copy and paste</div><pre>docker rm -f lander</pre></div>
+  <p>From then on, use <code>:8097</code> at the end of your address everywhere, in the browser and in ROVE.</p>
+
+  <h3>"The container name "/lander" is already in use"</h3>
+  <p>Lander was already started earlier. Just start it with <code>docker start lander</code>. Or, to start fresh with the same settings, run <code>docker rm -f lander</code> and paste the start command again. Your data is kept either way.</p>
+
+  <h3>The admin page doesn't open</h3>
+  <ul>
+    <li>Wait ten seconds after starting Lander, then reload the page.</li>
+    <li>Make sure the address starts with <code>http://</code>, not https.</li>
+    <li>Run <code>docker logs lander</code> and look for "answering on". If there's an error, it's shown there.</li>
+  </ul>
+
+  <h3>My TV or phone can't reach Lander</h3>
+  <ul>
+    <li><strong>Same network.</strong> The TV or phone must be on the same home Wi-Fi as the computer. Guest Wi-Fi networks usually keep devices apart.</li>
+    <li><strong>Right address.</strong> Check it again (Part 5): <code>http://</code>, the numbers, then <code>:8096</code>. Then try the phone browser test from Part 5.</li>
+    <li><strong>The computer is awake.</strong> A sleeping computer can't answer. Set it not to sleep while plugged in.</li>
+    <li><strong>Firewall on a Mac.</strong> In System Settings, Network, Firewall, Options: allow incoming connections for Docker.</li>
+    <li><strong>Firewall on Windows.</strong> If Windows asked whether to allow Docker, allow it on private networks. Make sure your home network is set to <strong>Private</strong>: Settings, Network &amp; internet, your Wi-Fi or Ethernet, Network profile type, Private.</li>
+    <li><strong>Firewall on Linux.</strong> If you use ufw, allow the port: <code>sudo ufw allow 8096/tcp</code>.</li>
+  </ul>
+
+  <h3>Lander is gone after a restart</h3>
+  <p>On a Mac or PC, Docker Desktop has to start for Lander to start. Turn on <strong>Start Docker Desktop when you sign in to your computer</strong> in Docker Desktop's Settings, General. Lander then comes back by itself.</p>
+
+  <h3>My libraries are empty in the app</h3>
+  <p>In the admin page, make sure you ticked catalogues under Addons, and that Libraries shows a number of titles. Click <strong>Read all libraries now</strong>, wait a minute, and look again in the app.</p>
+
+  <h3>I forgot my admin password</h3>
+  <ul>
+    <li><strong>If this browser is still signed in</strong> to the admin page, go to Users and click <strong>New password</strong> next to your name.</li>
+    <li><strong>If you have a spare admin</strong>, sign in with it, and set a new password for your own user the same way.</li>
+    <li><strong>If neither works</strong>, Lander has no other way to reset a password yet. You can start again from nothing, which <strong>deletes all users, addons, libraries, settings and watch progress</strong>:</li>
+  </ul>
+  <div class="cmd"><div class="label">Copy and paste, one line at a time: this deletes everything</div><pre>docker rm -f lander
+docker volume rm lander-data</pre></div>
+  <p>Then paste the start command from Part 3 again and set Lander up as new. In ROVE, open Media servers, choose your old Lander entry, remove it, and add it again.</p>
+</section>
+
+<!-- ============================ QUICK REFERENCE ============================ -->
+<section class="page">
+  <h1><span class="num">&#9733;</span>Quick reference</h1>
+  <p class="lede">Everything in one place. On Linux, add <code>sudo</code> in front if needed.</p>
+  <table class="ref">
+    <tr><th>Task</th><th>Command or place</th></tr>
+    <tr><td>Check Docker</td><td><code>docker --version</code></td></tr>
+    <tr><td>Start Lander (Mac)</td><td><code>docker run -d --name lander --restart unless-stopped --platform linux/amd64 -p 8096:8096 -v lander-data:/data ghcr.io/sicknett/lander:latest</code></td></tr>
+    <tr><td>Start Lander (Windows, Linux)</td><td><code>docker run -d --name lander --restart unless-stopped -p 8096:8096 -v lander-data:/data ghcr.io/sicknett/lander:latest</code></td></tr>
+    <tr><td>Admin page, on the same computer</td><td><code>http://localhost:8096</code></td></tr>
+    <tr><td>Address for TV and phone</td><td><code>http://</code> + your computer's address + <code>:8096</code></td></tr>
+    <tr><td>Find the address</td><td>Mac: <code>ipconfig getifaddr en0</code> &nbsp; Windows: <code>ipconfig</code> &nbsp; Linux: <code>hostname -I</code></td></tr>
+    <tr><td>First addon</td><td><code>https://v3-cinemeta.strem.io/manifest.json</code></td></tr>
+    <tr><td>In ROVE</td><td>Settings, Media servers, Add Jellyfin server</td></tr>
+    <tr><td>See Lander's messages</td><td><code>docker logs lander</code></td></tr>
+    <tr><td>Stop, start, restart</td><td><code>docker stop lander</code> &nbsp; <code>docker start lander</code> &nbsp; <code>docker restart lander</code></td></tr>
+    <tr><td>Update</td><td><code>docker pull ghcr.io/sicknett/lander:latest</code>, then <code>docker rm -f lander</code>, then the start command again</td></tr>
+    <tr><td>Back up</td><td><code>docker stop lander</code>, <code>docker cp lander:/data lander-backup</code>, <code>docker start lander</code></td></tr>
+    <tr><td>Remove Lander</td><td><code>docker rm -f lander</code> (add <code>docker volume rm lander-data</code> to delete all its data)</td></tr>
+  </table>
+  <div class="note"><b>The quick-reference commands are on one line each.</b>
+  They're easiest to type by hand. To copy and paste, the boxes in Parts 3 and 7 are safer, because a printed line that wraps can break when copied.</div>
+</section>
+
+</body>
+</html>
