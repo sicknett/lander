@@ -393,8 +393,14 @@ extension Lander {
                 switch folder.kind {
                 case .series:
                     let wantsEpisodes = recursive || include?.contains(.episode) == true
-                    base = wantsEpisodes ? await catalog.episodes(of: folder.id) : await catalog.seasons(of: folder.id)
-                    if recursive, include?.contains(.season) == true { base += await catalog.seasons(of: folder.id) }
+                    // One episode asked for by its numbers (`ParentIndexNumber`, `IndexNumber`, as
+                    // Jellyfin takes them): only that season is listed, and a stale list that lacks
+                    // the episode is read again first (`Catalog.episodes(of:season:episode:)`).
+                    let season = r.int("parentindexnumber")
+                    let number = season == nil ? nil : r.int("indexnumber")
+                    base = wantsEpisodes ? await catalog.episodes(of: folder.id, season: season, episode: number) : await catalog.seasons(of: folder.id)
+                    if let number, wantsEpisodes { base = base.filter { $0.episode == number } }
+                    if recursive, season == nil, include?.contains(.season) == true { base += await catalog.seasons(of: folder.id) }
                 case .season:
                     base = await catalog.episodes(of: folder.seriesId ?? "", seasonId: folder.id)
                 default:

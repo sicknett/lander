@@ -37,6 +37,15 @@ public actor Catalog {
 
     /// How long a show's episode list is believed before it is read again.
     public var seriesFreshFor: TimeInterval = 12 * 3600
+    /// How long a request for a season or episode that a stale list does not hold waits for the
+    /// list to be read again, before answering from the stale one.
+    public var staleWait: TimeInterval = 8
+    /// How long an id nobody could describe is not asked about again; and when the asking failed
+    /// (an addon or TMDB timed out or could not be reached) rather than answered "unknown".
+    public static let missFor: TimeInterval = 600
+    public static let failedMissFor: TimeInterval = 45
+    /// On-demand shows (not in any library) read again with the libraries, at most this many.
+    public static let onDemandRefreshMost = 300
     /// How long between background reads of every library.
     public var refreshEvery: TimeInterval = 6 * 3600
 
@@ -319,6 +328,8 @@ public actor Catalog {
     }
 
     func setChildrenForTests(_ id: String, _ list: [String]) { children[id] = list }
+    /// A details read under way, standing in for one (tests).
+    func setDetailingForTests(_ id: String, _ task: Task<Void, Never>) { detailing[StableID.normalise(id)] = task }
 
     func put(_ list: [Title]) {
         var shows: [String: [String: Title]] = [:]
@@ -342,9 +353,11 @@ public actor Catalog {
         return children(of: StableID.normalise(seriesId))
     }
 
-    /// A show's episodes, every season or one.
-    public func episodes(of seriesId: String, season: Int? = nil, seasonId: String? = nil) async -> [Title] {
-        await ensureDetails(seriesId)
+    /// A show's episodes, every season or one. `episode` (with `season`) names the one the asker
+    /// wants: when the list is stale and does not hold it, the list being read again is waited for
+    /// (up to `staleWait`), so a new episode is not reported missing for hours.
+    public func episodes(of seriesId: String, season: Int? = nil, seasonId: String? = nil, episode: Int? = nil) async -> [Title] {
+        await ensureDetails(seriesId, wanting: season.map { Wanted(season: $0, episode: episode) })
         var list: [Title] = []
         for s in children(of: StableID.normalise(seriesId)) {
             if let season, s.season != season { continue }
@@ -362,9 +375,31 @@ public actor Catalog {
         return all[at + 1]
     }
 
+    /// A season, or one episode of it, that a request asks for.
+    public struct Wanted: Sendable {
+        public var season: Int
+        public var episode: Int?
+        public init(season: Int, episode: Int? = nil) {
+            self.season = season
+            self.episode = episode
+        }
+    }
+
+    /// Whether the show's list as held has the season (and the episode).
+    func holds(_ seriesId: String, _ wanted: Wanted) -> Bool {
+        for s in children(of: StableID.normalise(seriesId)) where s.season == wanted.season {
+            let episodes = children(of: s.id)
+            guard let episode = wanted.episode else { return !episodes.isEmpty }
+            if episodes.contains(where: { $0.episode == episode }) { return true }
+        }
+        return false
+    }
+
     /// Reads a title's full details once (a show's episodes, TMDB's extras); later calls return
-    /// at once and a stale copy is refreshed in the background.
-    public func ensureDetails(_ id: String) async {
+    /// at once and a stale copy is refreshed in the background. A stale list that lacks what the
+    /// request wants (`wanting`) is not answered from at once: the refresh is waited for, up to
+    /// `staleWait`.
+    public func ensureDetails(_ id: String, wanting: Wanted? = nil) async {
         let id = StableID.normalise(id)
         // A title answered from its id alone: its metadata read is under way; wait for it.
         if titles[id] == nil, let stub = stubs[id] {
@@ -373,15 +408,30 @@ public actor Catalog {
         guard let t = titles[id], t.kind == .movie || t.kind == .series else { return }
         let fresh = t.detailed.map { Date().timeIntervalSince1970 - $0 < seriesFreshFor } ?? false
         if fresh { return }
+        let lacking = t.kind == .series && wanting.map { !holds(id, $0) } ?? false
+        let task: Task<Void, Never>
         if let running = detailing[id] {
-            if t.detailed == nil { await running.value }
-            return
+            task = running
+        } else {
+            task = Task { await self.readDetails(id) }
+            detailing[id] = task
         }
-        let task = Task { await self.readDetails(id) }
-        detailing[id] = task
         if t.detailed == nil {
             await task.value
+        } else if lacking {
+            let started = Date()
+            let done = await Self.finished(task, within: staleWait)
+            log.info("\(t.name): waited \(Int(Date().timeIntervalSince(started) * 1000)) ms for its episode list to be read again (\(done ? "read" : "still reading"))")
         }
+    }
+
+    /// Whether the task finished within `seconds`. The task itself goes on either way.
+    static func finished(_ task: Task<Void, Never>, within seconds: TimeInterval) async -> Bool {
+        let wrapped = Task<String?, Never> {
+            await task.value
+            return "done"
+        }
+        return await value(of: wrapped, within: seconds) != nil
     }
 
     /// Starts reading a title's full details without waiting for them.
@@ -570,13 +620,18 @@ public actor Catalog {
     }
 
     /// Details for every library title not read lately, four at a time, so a show's episodes
-    /// and a film's art are ready before anyone opens them.
+    /// and a film's art are ready before anyone opens them. Shows found on demand (asked for by
+    /// id, in no library) that were read before are read again too, most recently read first:
+    /// otherwise a new episode of one stayed missing until someone happened to open it.
     public func fillDetails() async {
         let now = Date().timeIntervalSince1970
-        let due = allLibraryTitles().filter { t in t.detailed.map { now - $0 > seriesFreshFor } ?? true }.map(\.id)
-        guard !due.isEmpty else { return }
+        let library = allLibraryTitles()
+        let due = library.filter { t in t.detailed.map { now - $0 > seriesFreshFor } ?? true }.map(\.id)
+        let onDemand = onDemandShowsDue(now: now, except: Set(library.map(\.id)))
+        let all = due + onDemand
+        guard !all.isEmpty else { return }
         await withTaskGroup(of: Void.self) { group in
-            var next = due.makeIterator()
+            var next = all.makeIterator()
             for _ in 0..<4 {
                 guard let id = next.next() else { break }
                 group.addTask { await self.ensureDetails(id) }
@@ -585,7 +640,16 @@ public actor Catalog {
                 if let id = next.next() { group.addTask { await self.ensureDetails(id) } }
             }
         }
-        log.info("details read for \(due.count) titles")
+        log.info("details read for \(due.count) library titles and \(onDemand.count) on-demand shows")
+    }
+
+    /// On-demand shows whose details were read once and have gone stale.
+    func onDemandShowsDue(now: TimeInterval, except library: Set<String>) -> [String] {
+        titles.values
+            .filter { $0.kind == .series && !library.contains($0.id) && ($0.detailed.map { now - $0 > seriesFreshFor } ?? false) }
+            .sorted { ($0.detailed ?? 0) > ($1.detailed ?? 0) }
+            .prefix(Self.onDemandRefreshMost)
+            .map(\.id)
     }
 
     /// Reads the libraries now and then, for as long as the server runs.
@@ -623,6 +687,7 @@ public actor Catalog {
     }
 
     private var lookups: [String: Task<String?, Never>] = [:]
+    /// Until when each id nobody could describe is not asked about again.
     private var misses: [String: Date] = [:]
 
     /// The titles these ids name, of these kinds: those already known, and any other an addon (or
@@ -641,11 +706,11 @@ public actor Catalog {
                 if !already.isEmpty { found += already.filter { kinds.contains($0.kind) }.map { (at, $0.id) }; continue }
                 for kind in kinds {
                     let key = "\(kind.rawValue):\(ref.provider.rawValue):\(ref.value)"
-                    if let when = misses[key], Date().timeIntervalSince(when) < 600 { continue }
+                    if let until = misses[key], Date() < until { continue }
                     let task = lookups[key] ?? Task {
-                        let id = await self.make(ref, kind)
-                        await self.lookupDone(key, id)
-                        return id
+                        let made = await self.make(ref, kind)
+                        await self.lookupDone(key, made.id, failed: made.failed)
+                        return made.id
                     }
                     lookups[key] = task
                     let budget = lookupBudget
@@ -736,7 +801,14 @@ public actor Catalog {
     /// How many stand-ins are waiting (for tests).
     func stubCount() -> Int { stubs.count }
 
-    private func lookupDone(_ key: String, _ id: String?) {
+    /// Seconds until an id is asked about again, nil when it is not held back (for tests).
+    func missRemembered(_ key: String) -> TimeInterval? {
+        misses[key].map { $0.timeIntervalSinceNow }.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// `failed`: no answer came (an addon or TMDB timed out, could not be reached, or answered
+    /// with an error), so the id is asked about again soon instead of after ten minutes.
+    func lookupDone(_ key: String, _ id: String?, failed: Bool = false) {
         lookups[key] = nil
         // Nobody could describe it: its stand-in goes.
         if id == nil {
@@ -745,8 +817,8 @@ public actor Catalog {
                 stubs[StableID.make(parts[0] == "movie" ? Title.movieKey(parts[2]) : Title.seriesKey(parts[2]))] = nil
             }
         }
-        if id == nil { misses[key] = Date() } else { misses[key] = nil }
-        if misses.count > 5000 { misses = misses.filter { Date().timeIntervalSince($0.value) < 600 } }
+        if id == nil { misses[key] = Date().addingTimeInterval(failed ? Self.failedMissFor : Self.missFor) } else { misses[key] = nil }
+        if misses.count > 5000 { misses = misses.filter { Date() < $0.value } }
     }
 
     static func looksLikeSeries(_ meta: Meta) -> Bool {
@@ -771,16 +843,36 @@ public actor Catalog {
 
     /// Makes the title: from the metadata addons by IMDb id (TMDB turns TMDB and TVDB ids into
     /// one when there is a key), else by the addon's own id form (`tmdb:603`), else from TMDB alone.
-    private func make(_ ref: ProviderRef, _ kind: ItemKind) async -> String? {
+    /// `failed`: no title was made because a source did not answer (not because none knows it).
+    private func make(_ ref: ProviderRef, _ kind: ItemKind) async -> (id: String?, failed: Bool) {
+        let note = FailureNote()
+        let id = await makeTitle(ref, kind, note)
+        return (id, note.failed && id == nil)
+    }
+
+    /// Whether any source asked while making a title failed to answer.
+    private final class FailureNote: @unchecked Sendable {
+        var failed = false
+    }
+
+    /// The answer, or nil when asking threw: remembered as a failure, not as a "no".
+    private func asking<T>(_ note: FailureNote, _ work: () async throws -> T?) async -> T? {
+        do { return try await work() } catch {
+            note.failed = true
+            return nil
+        }
+    }
+
+    private func makeTitle(_ ref: ProviderRef, _ kind: ItemKind, _ note: FailureNote) async -> String? {
         let type = kind == .movie ? "movie" : "series"
         let tmdbKind: TMDB.Kind = kind == .movie ? .movie : .tv
         var imdb: String? = ref.provider == .imdb ? ref.value : nil
         var tmdbId: Int? = ref.provider == .tmdb ? Int(ref.value) : nil
         var details: TMDBDetails?
         if tmdb.hasKey {
-            if ref.provider == .tvdb, let n = Int(ref.value) { tmdbId = try? await tmdb.find(tvdb: n, kind: tmdbKind) }
+            if ref.provider == .tvdb, let n = Int(ref.value) { tmdbId = await asking(note) { try await tmdb.find(tvdb: n, kind: tmdbKind) } }
             if imdb == nil, let id = tmdbId {
-                details = try? await tmdb.details(tmdbKind, id)
+                details = await asking(note) { try await tmdb.details(tmdbKind, id) }
                 if let i = details?.externalIds?.imdbId ?? details?.imdbId, ContentID.isIMDb(i) { imdb = i }
             }
         }
@@ -788,7 +880,7 @@ public actor Catalog {
         let contentId = imdb ?? "\(ref.provider.rawValue):\(ref.value)"
         var meta: Meta?
         let addons = metaAddons(type: type, id: contentId)
-        if !addons.isEmpty { meta = try? await addonClient.meta(type: type, id: contentId, from: addons) }
+        if !addons.isEmpty { meta = await asking(note) { try await addonClient.meta(type: type, id: contentId, from: addons) } }
         // Some addons answer a film's request for a show's id (and the other way round) with the
         // same entry: a show is what has seasons.
         if let m = meta, Self.looksLikeSeries(m) != (kind == .series) { meta = nil }
@@ -812,9 +904,9 @@ public actor Catalog {
             if ref.provider == .imdb, !hasMetadataSource() { return idOnly(ref.value, kind) }
             return nil
         }
-        if tmdbId == nil, let imdb { tmdbId = try? await tmdb.find(imdb: imdb, kind: tmdbKind) }
+        if tmdbId == nil, let imdb { tmdbId = await asking(note) { try await tmdb.find(imdb: imdb, kind: tmdbKind) } }
         guard let id = tmdbId else { return nil }
-        if details == nil { details = try? await tmdb.details(tmdbKind, id) }
+        if details == nil { details = await asking(note) { try await tmdb.details(tmdbKind, id) } }
         guard let details, let name = details.title ?? details.name else { return nil }
         let cid = imdb ?? "tmdb:\(id)"
         var t = title(key: kind == .movie ? Title.movieKey(cid) : Title.seriesKey(cid))
